@@ -3,6 +3,7 @@ export type DisplayFieldMode = 'livery' | FieldMode;
 export type ChassisMode = 'f1_26' | 'drivaer';
 export type AeroMode = 'z_corner' | 'x_straight';
 export type SmokeRakePreset = 'centerline' | 'full' | 'vortices' | 'underfloor';
+export type SmokeStyle = 'glycol' | 'velocity';
 export type AdjointObjective = 'drag_min' | 'downforce_max' | 'ld_opt';
 export type CameraPreset = 'aero_34' | 'side' | 'rear_wake' | 'underbody' | 'top_plan';
 export type WorkspaceTab = 'tunnel' | 'benchmarks' | 'ood' | 'engine';

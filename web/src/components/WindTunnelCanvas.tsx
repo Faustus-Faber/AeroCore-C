@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
@@ -8,9 +8,10 @@ import type {
   ChassisMode,
   DisplayFieldMode,
   SmokeRakePreset,
+  SmokeStyle,
 } from '../types/aero';
-import { FIELD_SPECS, sampleColormap } from '../lib/colormaps';
 import { applyF1GlbAppearance, loadF12026GlbRig, type F1GlbRig } from '../lib/f1GlbLoader';
+import { applyDrivAerGlbAppearance, loadDrivAerGlbRig, type DrivAerGlbRig } from '../lib/drivaerGlbLoader';
 import {
   buildDrivAerSdf,
   buildVolumetricSmokeRibbons,
@@ -22,10 +23,13 @@ import {
 
 interface WindTunnelCanvasProps {
   mesh: CarMeshData | null;
+  runId: number;
   chassisMode: ChassisMode;
   fieldMode: DisplayFieldMode;
   aeroMode: AeroMode;
   smokePreset: SmokeRakePreset;
+  smokeStyle: SmokeStyle;
+  rakeZ: number;
   showStreamlines: boolean;
   showPivPlane: boolean;
   pivPlaneX: number;
@@ -38,297 +42,111 @@ interface WindTunnelCanvasProps {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  aero_34:   { pos: [-5.30, 1.62, 4.05], target: [-0.28, 0.36, 0.0] },
-  side:      { pos: [-0.20, 0.82, 6.20], target: [-0.20, 0.42, 0.0] },
-  rear_wake: { pos: [5.05,  1.52, 3.25], target: [0.15,  0.42, 0.0] },
-  underbody: { pos: [-4.25, 0.45, 2.75], target: [-0.15, 0.22, 0.0] },
-  top_plan:  { pos: [-0.20, 6.60, 0.70], target: [-0.18, 0.25, 0.0] },
+  aero_34:   { pos: [-5.35, 1.56, 3.95], target: [-0.20, 0.42, 0.0] },
+  side:      { pos: [-0.15, 0.94, 9.20], target: [-0.15, 0.48, 0.0] },
+  rear_wake: { pos: [5.45,  1.56, 3.55], target: [0.15,  0.46, 0.0] },
+  underbody: { pos: [-4.50, 0.46, 3.00], target: [-0.10, 0.24, 0.0] },
+  top_plan:  { pos: [-0.15, 10.60, 0.65], target: [-0.15, 0.25, 0.0] },
 };
 
-// Procedural Automotive Wind-Tunnel Studio HDR Softbox Environment (PMREM)
-function createStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0b0d0d);
-
-  // Twin overhead long wind-tunnel linear studio softbox strips
-  const topStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 4.5, 4.35) });
-  for (const z of [-2.4, 2.4]) {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(15, 1.35), topStripMat);
-    strip.position.set(0, 6.5, z);
-    strip.rotation.x = Math.PI / 2;
-    envScene.add(strip);
-  }
-  const centerFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(12, 2.4),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.1, 2.15, 2.2) }),
-  );
-  centerFill.position.set(0, 7.2, 0);
-  centerFill.rotation.x = Math.PI / 2;
-  envScene.add(centerFill);
-
-  const keyPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(7.8, 3.8),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 3.3, 3.15) }),
-  );
-  keyPanel.position.set(-7.5, 3.4, 5.5);
-  keyPanel.lookAt(0, 0.5, 0);
-  envScene.add(keyPanel);
-
-  const rimPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.4, 2.8),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.8, 3.1) }),
-  );
-  rimPanel.position.set(7.5, 2.8, -5.5);
-  rimPanel.lookAt(0, 0.5, 0);
-  envScene.add(rimPanel);
-
-  const sideRailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 1.02, 1.05) });
-  for (const s of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.PlaneGeometry(16, 0.55), sideRailMat);
-    rail.position.set(0, 1.2, s * 8.5);
-    rail.lookAt(0, 1.2, 0);
-    envScene.add(rail);
-  }
-
-  const rt = pmrem.fromScene(envScene, 0.032);
-  pmrem.dispose();
-  envScene.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.geometry.dispose();
-      (obj.material as THREE.Material).dispose();
-    }
-  });
-  return rt.texture;
+function computeResponsiveFov(width: number, height: number): number {
+  const aspect = Math.max(0.42, width / Math.max(1, height));
+  return aspect < 1.0 ? Math.min(58, 34 / Math.pow(aspect, 0.56)) : 34;
 }
 
-// Smooth studio-lit DrivAerML real 4,096-patch OpenFOAM surface renderer
-// Tighter normal-aligned micro-domed surfels with soft outer feather eliminate jagged confetti edges!
-function sampleSurfelColors(
-  mesh: CarMeshData,
-  fieldMode: DisplayFieldMode,
-  aColorBase: Float32Array,
-  aColorMorph: Float32Array,
-) {
-  const N = mesh.n;
-  const spec = fieldMode === 'livery' ? null : FIELD_SPECS[fieldMode];
-  const rgb: [number, number, number] = [0, 0, 0];
+function getScaledPresetPose(preset: CameraPreset, width: number, height: number): { pos: THREE.Vector3; target: THREE.Vector3 } {
+  const p = CAMERA_PRESETS[preset];
+  const target = new THREE.Vector3(...p.target);
+  const pos = new THREE.Vector3(...p.pos);
+  const aspect = width / Math.max(1, height);
+  // Pull camera cleanly back on narrow portrait phones so the entire 5.6 m F1 car fits nose-to-tail!
+  if (aspect < 0.85) {
+    const scale = 1.0 + (0.85 - Math.max(0.42, aspect)) * 1.48;
+    if (preset === 'aero_34') target.x -= 0.22;
+    pos.sub(target).multiplyScalar(scale).add(target);
+  }
+  return { pos, target };
+}
 
-  for (let i = 0; i < N; i++) {
-    if (!spec) {
-      const nz = mesh.nz[i] ?? 0;
-      const tone = 0.42 + 0.22 * Math.max(0, nz);
-      aColorBase[3 * i + 0] = tone * 0.98;
-      aColorBase[3 * i + 1] = tone * 1.0;
-      aColorBase[3 * i + 2] = tone * 1.03;
-      aColorMorph[3 * i + 0] = aColorBase[3 * i + 0]!;
-      aColorMorph[3 * i + 1] = aColorBase[3 * i + 1]!;
-      aColorMorph[3 * i + 2] = aColorBase[3 * i + 2]!;
-      continue;
-    }
-
-    let valBase = 0;
-    let valMorph = 0;
-    if (fieldMode === 'cp_pred') {
-      valBase = mesh.cp_pred[i] ?? 0;
-      valMorph = mesh.cp_morphed[i] ?? valBase;
-    } else if (fieldMode === 'cp_gt') {
-      valBase = mesh.cp_gt[i] ?? 0;
-      valMorph = valBase;
-    } else if (fieldMode === 'cp_err') {
-      valBase = Math.abs((mesh.cp_pred[i] ?? 0) - (mesh.cp_gt[i] ?? 0));
-      valMorph = valBase;
-    } else if (fieldMode === 'tau_mag') {
-      valBase = mesh.tau_mag[i] ?? 0;
-      valMorph = valBase;
-    } else {
-      valBase = mesh.disp_mm[i] ?? 0;
-      valMorph = valBase;
-    }
-
-    sampleColormap(spec.stops, valBase, spec.min, spec.max, rgb);
-    aColorBase[3 * i + 0] = rgb[0];
-    aColorBase[3 * i + 1] = rgb[1];
-    aColorBase[3 * i + 2] = rgb[2];
-
-    sampleColormap(spec.stops, valMorph, spec.min, spec.max, rgb);
-    aColorMorph[3 * i + 0] = rgb[0];
-    aColorMorph[3 * i + 1] = rgb[1];
-    aColorMorph[3 * i + 2] = rgb[2];
+function isSoftwareOrLowTierGpu(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (!dbg) return false;
+    const raw = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
+    return /swiftshader|llvmpipe|software|basic render|mesa offscreen|angle.*warp/.test(raw);
+  } catch {
+    return false;
   }
 }
 
-function buildSmoothDrivAerCar(mesh: CarMeshData, fieldMode: DisplayFieldMode) {
-  const N = mesh.n;
-  let xmin = Infinity, xmax = -Infinity;
-  let zmin = Infinity, zmax = -Infinity;
-  let ymax = 0.2;
-  for (let i = 0; i < N; i++) {
-    const px = mesh.px[i]!;
-    const py = Math.abs(mesh.py[i]!);
-    const pz = mesh.pz[i]!;
-    if (px < xmin) xmin = px;
-    if (px > xmax) xmax = px;
-    if (pz < zmin) zmin = pz;
-    if (pz > zmax) zmax = pz;
-    if (py > ymax) ymax = py;
-  }
-  const cx = 0.5 * (xmin + xmax);
-  const L = Math.max(0.5, xmax - xmin);
-  const H = Math.max(0.2, zmax - zmin);
+// Device-safe Procedural Studio Environment (gracefully returns null on mobile/WebGL1 devices without half-float FBO!)
+function tryCreateStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture | null {
+  try {
+    const gl = renderer.getContext();
+    const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const hasHalfFloat = isWebGL2
+      ? Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
+      : Boolean(gl.getExtension('OES_texture_half_float') && gl.getExtension('EXT_color_buffer_half_float'));
+    if (!hasHalfFloat) return null;
 
-  const baseGeo = new THREE.CircleGeometry(1.0, 16);
-  const aBasePos = new Float32Array(N * 3);
-  const aNormal = new Float32Array(N * 3);
-  const aDispMm = new Float32Array(N);
-  const aColorBase = new Float32Array(N * 3);
-  const aColorMorph = new Float32Array(N * 3);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
 
-  sampleSurfelColors(mesh, fieldMode, aColorBase, aColorMorph);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0c0f0e);
 
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uMorph: { value: 0.0 },
-      uExag: { value: 18.0 },
-      uUseMorphColor: { value: fieldMode === 'cp_pred' ? 1.0 : 0.0 },
-      uCarHeight: { value: H },
-    },
-    vertexShader: /* glsl */ `
-      attribute vec3 aBasePos;
-      attribute vec3 aSurfNormal;
-      attribute float aDispMm;
-      attribute vec3 aColorBase;
-      attribute vec3 aColorMorph;
+    const topStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 3.6, 3.5) });
+    for (const z of [-2.4, 2.4]) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(14, 1.25), topStripMat);
+      strip.position.set(0, 6.2, z);
+      strip.rotation.x = Math.PI / 2;
+      envScene.add(strip);
+    }
+    const keyPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 3.4),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.9, 2.85, 2.75) }),
+    );
+    keyPanel.position.set(-7.2, 3.2, 5.2);
+    keyPanel.lookAt(0, 0.5, 0);
+    envScene.add(keyPanel);
 
-      uniform float uMorph;
-      uniform float uExag;
-      uniform float uUseMorphColor;
+    const rimPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.8, 2.6),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.4, 2.7) }),
+    );
+    rimPanel.position.set(7.2, 2.8, -5.2);
+    rimPanel.lookAt(0, 0.5, 0);
+    envScene.add(rimPanel);
 
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      varying vec3 vColor;
-      varying vec2 vLocalXY;
-
-      void main() {
-        vLocalXY = position.xy;
-        float dispM = (aDispMm * 0.001) * uMorph * uExag;
-        vec3 displacedCenter = aBasePos + aSurfNormal * dispM;
-        // Subtle inward recess at outer surfel edge prevents harsh sawtooth disc overlaps!
-        float edgeBowl = -0.007 * dot(position.xy, position.xy);
-        vec3 localOffset = (instanceMatrix * vec4(position, 0.0)).xyz + aSurfNormal * edgeBowl;
-        vec3 worldPos = displacedCenter + localOffset;
-
-        vWorldPos = worldPos;
-        vWorldNormal = normalize(aSurfNormal);
-        vColor = mix(aColorBase, aColorMorph, uMorph * uUseMorphColor);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+    const rt = pmrem.fromScene(envScene, 0.035);
+    pmrem.dispose();
+    envScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
       }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uCarHeight;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      varying vec3 vColor;
-      varying vec2 vLocalXY;
-
-      void main() {
-        float r2 = dot(vLocalXY, vLocalXY);
-        if (r2 > 1.0) discard;
-
-        vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        if (!gl_FrontFacing) N = -N;
-
-        vec3 L_top = normalize(vec3(0.05, 1.0, 0.12));
-        vec3 L_key = normalize(vec3(-0.68, 0.58, 0.45));
-        vec3 L_rim = normalize(vec3(0.62, 0.34, -0.70));
-
-        float diffTop = max(dot(N, L_top), 0.0);
-        float diffKey = max(dot(N, L_key), 0.0);
-        float diffRim = max(dot(N, L_rim), 0.0);
-
-        vec3 H_top = normalize(L_top + V);
-        vec3 H_key = normalize(L_key + V);
-        float specTop = pow(max(dot(N, H_top), 0.0), 68.0) * 0.36;
-        float specKey = pow(max(dot(N, H_key), 0.0), 38.0) * 0.18;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-
-        float hNorm = clamp(vWorldPos.y / max(uCarHeight, 0.5), 0.0, 1.0);
-        float ao = mix(0.46, 1.0, smoothstep(0.0, 0.30, hNorm)) * (0.78 + 0.22 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
-
-        vec3 diffuse = vColor * (0.28 + 0.44 * diffTop + 0.36 * diffKey + 0.16 * diffRim) * ao;
-        vec3 specular = vec3(0.95, 0.97, 0.99) * (specTop + specKey) + vec3(0.76, 0.82, 0.88) * fresnel * 0.18;
-        vec3 col = diffuse + specular;
-        col = col / (col + vec3(0.28)) * 1.15;
-
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-    side: THREE.DoubleSide,
-  });
-
-  const inst = new THREE.InstancedMesh(baseGeo, mat, N);
-  const up = new THREE.Vector3(0, 1, 0);
-  const alt = new THREE.Vector3(1, 0, 0);
-  const nVec = new THREE.Vector3();
-  const t1 = new THREE.Vector3();
-  const t2 = new THREE.Vector3();
-  const m4 = new THREE.Matrix4();
-
-  for (let i = 0; i < N; i++) {
-    const x3 = mesh.px[i]! - cx;
-    const y3 = mesh.pz[i]! - zmin;
-    const z3 = -mesh.py[i]!;
-
-    nVec.set(mesh.nx[i]!, mesh.nz[i]!, -mesh.ny[i]!).normalize();
-    aBasePos[3 * i + 0] = x3;
-    aBasePos[3 * i + 1] = y3;
-    aBasePos[3 * i + 2] = z3;
-    aNormal[3 * i + 0] = nVec.x;
-    aNormal[3 * i + 1] = nVec.y;
-    aNormal[3 * i + 2] = nVec.z;
-    aDispMm[i] = mesh.disp_mm[i] ?? 0;
-
-    const ref = Math.abs(nVec.y) < 0.9 ? up : alt;
-    t1.crossVectors(ref, nVec).normalize();
-    t2.crossVectors(nVec, t1).normalize();
-    const area = Math.max(0.00018, mesh.area[i] ?? 0.003);
-    // Tighter radius capped at 0.072m eliminates giant overlapping discs around wheels & mirrors!
-    const radius = Math.min(0.072, Math.max(0.022, 1.28 * Math.sqrt(area / Math.PI)));
-
-    m4.makeBasis(t1.multiplyScalar(radius), t2.multiplyScalar(radius), nVec);
-    inst.setMatrixAt(i, m4);
-  }
-
-  baseGeo.setAttribute('aBasePos', new THREE.InstancedBufferAttribute(aBasePos, 3));
-  baseGeo.setAttribute('aSurfNormal', new THREE.InstancedBufferAttribute(aNormal, 3));
-  baseGeo.setAttribute('aDispMm', new THREE.InstancedBufferAttribute(aDispMm, 1));
-  baseGeo.setAttribute('aColorBase', new THREE.InstancedBufferAttribute(aColorBase, 3));
-  baseGeo.setAttribute('aColorMorph', new THREE.InstancedBufferAttribute(aColorMorph, 3));
-  inst.instanceMatrix.needsUpdate = true;
-  inst.frustumCulled = false;
-
-  return { inst, mat, bounds: { cx, L, H, ymax, zmin } };
-}
-
-function updateDrivAerColors(inst: THREE.InstancedMesh, mesh: CarMeshData, fieldMode: DisplayFieldMode) {
-  const baseAttr = inst.geometry.getAttribute('aColorBase') as THREE.InstancedBufferAttribute;
-  const morphAttr = inst.geometry.getAttribute('aColorMorph') as THREE.InstancedBufferAttribute;
-  sampleSurfelColors(mesh, fieldMode, baseAttr.array as Float32Array, morphAttr.array as Float32Array);
-  baseAttr.needsUpdate = true;
-  morphAttr.needsUpdate = true;
-  const mat = inst.material as THREE.ShaderMaterial;
-  if (mat.uniforms.uUseMorphColor) {
-    mat.uniforms.uUseMorphColor.value = fieldMode === 'cp_pred' ? 1.0 : 0.0;
+    });
+    return rt.texture;
+  } catch {
+    return null;
   }
 }
 
-function buildRollingSteelBelt(): { group: THREE.Group; beltMat: THREE.ShaderMaterial } {
+// Real Architectural Formula 1 Wind-Tunnel Test Section Chamber:
+// Moving brushed-steel rolling belt + boundary-layer suction slot + anodized structural test-section ribs +
+// overhead recessed linear LED softbox ceiling bays + upstream contraction honeycomb flow-straightener!
+function buildRealWindTunnelChamber(): {
+  group: THREE.Group;
+  ceilingGroup: THREE.Group;
+  beltMat: THREE.ShaderMaterial;
+} {
   const group = new THREE.Group();
-  const beltGeo = new THREE.PlaneGeometry(26, 16);
-  beltGeo.rotateX(-Math.PI / 2);
+  const ceilingGroup = new THREE.Group();
+
+  // 1. Moving Brushed-Steel Rolling-Road Floor & Flush Track Rails
+  const floorGeo = new THREE.PlaneGeometry(24, 14);
+  floorGeo.rotateX(-Math.PI / 2);
 
   const beltMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -349,34 +167,45 @@ function buildRollingSteelBelt(): { group: THREE.Group; beltMat: THREE.ShaderMat
       varying vec3 vWorld;
 
       void main() {
-        float dist = length(vWorld.xz * vec2(0.14, 0.22));
-        float radialFade = 1.0 - smoothstep(0.36, 1.05, dist);
+        float dist = length(vWorld.xz * vec2(0.11, 0.20));
+        float radialFade = 1.0 - smoothstep(0.45, 1.15, dist);
 
-        // Steel rolling-road moving speed-matched belt ticks (0.5m spacing)
-        float sx = fract((vWorld.x - uTime * uWind * 4.5) * 2.0);
-        float sz = fract(vWorld.z * 2.0);
-        float gridX = smoothstep(0.975, 1.0, sx) + smoothstep(0.025, 0.0, sx);
-        float gridZ = smoothstep(0.98, 1.0, sz) + smoothstep(0.02, 0.0, sz);
+        // Rolling-road steel belt geometry: X in [-3.40, +4.80], Z in [-1.38, +1.38]
+        float inBeltX = step(-3.40, vWorld.x) * step(vWorld.x, 4.80);
+        float inBeltZ = step(abs(vWorld.z), 1.38);
+        float inBelt = inBeltX * inBeltZ;
 
-        // Moving steel belt track bounds (width = 2.8m) & crimson tunnel centerline
-        float inBelt = step(abs(vWorld.z), 1.42);
-        float centerLine = smoothstep(0.014, 0.0, abs(vWorld.z));
-        float railLine = smoothstep(0.016, 0.0, abs(abs(vWorld.z) - 1.42));
+        // Moving brushed steel belt texture & speed-matched longitudinal laser ticks
+        float beltX = vWorld.x - uTime * uWind * 4.8;
+        float grain = 0.5 + 0.5 * sin(beltX * 26.0 + sin(vWorld.z * 58.0) * 1.4);
+        float tickX = smoothstep(0.975, 1.0, fract(beltX * 2.0)) + smoothstep(0.025, 0.0, fract(beltX * 2.0));
+        float deckGridX = smoothstep(0.985, 1.0, fract(vWorld.x * 1.0));
+        float deckGridZ = smoothstep(0.985, 1.0, fract(vWorld.z * 1.0));
 
-        // Grounded studio contact shadow directly under the car
-        float foot = length(vWorld.xz * vec2(0.36, 0.94));
-        float contactShadow = mix(0.18, 1.0, smoothstep(0.42, 1.20, foot));
+        // Boundary-layer suction slot directly upstream of moving steel belt (X in [-3.56, -3.40])
+        float suctionSlot = step(-3.56, vWorld.x) * step(vWorld.x, -3.40) * inBeltZ;
+        float slotLouvers = step(0.45, fract(vWorld.x * 28.0));
 
-        // Soft overhead studio spotlight pool
-        float studioPool = exp(-dist * dist * 1.8) * 0.048;
+        // Flush stainless steel guide rails along rolling belt perimeter + crimson laser centerline
+        float railLine = smoothstep(0.026, 0.0, abs(abs(vWorld.z) - 1.38)) * inBeltX;
+        float centerLine = smoothstep(0.012, 0.0, abs(vWorld.z)) * inBelt;
+
+        // Soft car contact shadow directly under vehicle footprint
+        float foot = length(vWorld.xz * vec2(0.38, 0.94));
+        float contactShadow = mix(0.20, 1.0, smoothstep(0.42, 1.18, foot));
+
+        // Subtle overhead wind-tunnel ceiling light pool reflection on brushed steel belt
+        float studioPool = exp(-vWorld.z * vWorld.z * 0.45 - vWorld.x * vWorld.x * 0.06) * 0.068;
 
         vec3 obsidianBg = vec3(0.0549, 0.0667, 0.0627); // Exact #0E1110
-        vec3 beltShade = obsidianBg + vec3(0.012 * inBelt + studioPool);
-        vec3 base = beltShade * contactShadow;
-        vec3 col = base
-          + vec3(0.92, 0.94, 0.92) * (gridX * 0.055 * inBelt + gridZ * 0.028) * radialFade
-          + vec3(0.80, 0.20, 0.14) * centerLine * 0.24 * radialFade
-          + vec3(0.76, 0.80, 0.78) * railLine * 0.14 * radialFade;
+        vec3 steelBelt = vec3(0.115, 0.128, 0.132) + vec3(0.012 * grain) + vec3(studioPool);
+        vec3 outerDeck = vec3(0.072, 0.082, 0.080) + vec3(0.022 * (deckGridX + deckGridZ));
+
+        vec3 col = mix(outerDeck, steelBelt, inBelt) * contactShadow;
+        col = mix(col, vec3(0.032, 0.036, 0.038) + vec3(0.04 * slotLouvers), suctionSlot);
+        col += vec3(0.86, 0.90, 0.92) * tickX * 0.055 * inBelt * contactShadow;
+        col += vec3(0.55, 0.60, 0.62) * railLine * 0.48;
+        col += vec3(0.78, 0.20, 0.15) * centerLine * 0.22;
 
         col = mix(obsidianBg, col, radialFade);
         gl_FragColor = vec4(col, 1.0);
@@ -384,18 +213,142 @@ function buildRollingSteelBelt(): { group: THREE.Group; beltMat: THREE.ShaderMat
     `,
   });
 
-  const belt = new THREE.Mesh(beltGeo, beltMat);
-  belt.position.y = -0.004;
-  group.add(belt);
-  return { group, beltMat };
+  const floor = new THREE.Mesh(floorGeo, beltMat);
+  floor.position.y = -0.004;
+  group.add(floor);
+
+  // 2. Architectural Dark-Anodized Wind-Tunnel Test Section (3/4 Open-Observation Gallery + Far Slotted Wall)
+  const ribMat = new THREE.MeshStandardMaterial({ color: 0x1e2423, roughness: 0.44, metalness: 0.68 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x121615, roughness: 0.74, metalness: 0.22 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x323a38, roughness: 0.34, metalness: 0.76 });
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0xbcc4c0 });
+
+  const tunnelHalfW = 6.20;
+  const tunnelH = 3.78;
+
+  // Periodic architectural portal frames along tunnel test section (X = -5.4, -2.7, 0, +2.7, +5.4)
+  for (const xPos of [-5.4, -2.7, 0.0, 2.7, 5.4]) {
+    const farCol = new THREE.Mesh(new THREE.BoxGeometry(0.16, tunnelH, 0.22), ribMat);
+    farCol.position.set(xPos, tunnelH * 0.5, -tunnelHalfW);
+    group.add(farCol);
+
+    if (Math.abs(xPos) >= 5.3) {
+      const nearCol = new THREE.Mesh(new THREE.BoxGeometry(0.16, tunnelH, 0.22), ribMat);
+      nearCol.position.set(xPos, tunnelH * 0.5, tunnelHalfW);
+      group.add(nearCol);
+    }
+
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, tunnelHalfW * 2 + 0.24), ribMat);
+    beam.position.set(xPos, tunnelH, 0);
+    ceilingGroup.add(beam);
+  }
+
+  // Far-side acoustic slotted test-section wall with authentic motorsport optical calibration scale ticks
+  const farWall = new THREE.Mesh(new THREE.PlaneGeometry(14.0, tunnelH), wallMat);
+  farWall.position.set(0, tunnelH * 0.5, -(tunnelHalfW + 0.06));
+  group.add(farWall);
+
+  for (const yDatum of [0.50, 1.00, 1.50, 2.10]) {
+    const datumRail = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.022, 0.03), trimMat);
+    datumRail.position.set(0, yDatum, -(tunnelHalfW - 0.04));
+    group.add(datumRail);
+  }
+
+  // Subtle etched tunnel station calibration band along the far acoustic wall (-4M .. +4M, crisp Swiss spacing)
+  const scaleCanvas = document.createElement('canvas');
+  scaleCanvas.width = 1024;
+  scaleCanvas.height = 128;
+  const sc = scaleCanvas.getContext('2d')!;
+  sc.clearRect(0, 0, 1024, 128);
+  sc.strokeStyle = 'rgba(210, 220, 216, 0.22)';
+  sc.fillStyle = 'rgba(210, 220, 216, 0.34)';
+  sc.font = '500 22px monospace';
+  sc.textAlign = 'center';
+  for (let m = -4; m <= 4; m++) {
+    const px = 512 + m * 102;
+    sc.lineWidth = m === 0 ? 2.5 : 1.2;
+    sc.beginPath();
+    sc.moveTo(px, m % 2 === 0 ? 64 : 84);
+    sc.lineTo(px, 114);
+    sc.stroke();
+    if (m % 2 === 0) {
+      const label = m === 0 ? '0.0M' : `${m > 0 ? '+' : ''}${m}M`;
+      sc.fillText(label, px, 48);
+    }
+  }
+  const scaleTex = new THREE.CanvasTexture(scaleCanvas);
+  const scaleBand = new THREE.Mesh(
+    new THREE.PlaneGeometry(10.0, 0.55),
+    new THREE.MeshBasicMaterial({ map: scaleTex, transparent: true, opacity: 0.65, depthWrite: false }),
+  );
+  scaleBand.position.set(0, 1.32, -(tunnelHalfW - 0.09));
+  group.add(scaleBand);
+
+  // Longitudinal upper ceiling gantry rails (so the traversing PIV gantry rides flush on REAL tracks!)
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.08, 0.12), trimMat);
+    rail.position.set(0, tunnelH - 0.16, side * (tunnelHalfW - 0.18));
+    ceilingGroup.add(rail);
+  }
+
+  // Three recessed linear wind-tunnel LED studio ceiling light bays (authentic motorsport wind-tunnel canopy!)
+  for (const zLed of [-1.75, 0.0, 1.75]) {
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.06, 0.28), ribMat);
+    housing.position.set(0, tunnelH - 0.04, zLed);
+    ceilingGroup.add(housing);
+    const diffuser = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 0.16), ledMat);
+    diffuser.position.set(0, tunnelH - 0.075, zLed);
+    diffuser.rotation.x = Math.PI / 2;
+    ceilingGroup.add(diffuser);
+  }
+  group.add(ceilingGroup);
+
+  // 3. Upstream Contraction Nozzle Collar & Honeycomb Flow-Straightener Intake Screen (x = -5.55 m)
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 256;
+  screenCanvas.height = 128;
+  const sctx = screenCanvas.getContext('2d')!;
+  sctx.fillStyle = '#0d1110';
+  sctx.fillRect(0, 0, 256, 128);
+  sctx.strokeStyle = 'rgba(154, 174, 168, 0.48)';
+  sctx.lineWidth = 1.4;
+  for (let gx = 0; gx <= 256; gx += 12) {
+    sctx.beginPath();
+    sctx.moveTo(gx, 0);
+    sctx.lineTo(gx, 128);
+    sctx.stroke();
+  }
+  for (let gy = 0; gy <= 128; gy += 12) {
+    sctx.beginPath();
+    sctx.moveTo(0, gy);
+    sctx.lineTo(256, gy);
+    sctx.stroke();
+  }
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.wrapS = THREE.RepeatWrapping;
+  screenTex.wrapT = THREE.RepeatWrapping;
+  screenTex.repeat.set(4, 2);
+
+  const nozzleScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(tunnelHalfW * 2, tunnelH),
+    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0.78 }),
+  );
+  nozzleScreen.rotation.y = Math.PI / 2;
+  nozzleScreen.position.set(-5.55, tunnelH * 0.5, 0);
+  group.add(nozzleScreen);
+
+  return { group, ceilingGroup, beltMat };
 }
 
 export function WindTunnelCanvas({
   mesh,
+  runId,
   chassisMode,
   fieldMode,
   aeroMode,
   smokePreset,
+  smokeStyle,
+  rakeZ,
   showStreamlines,
   showPivPlane,
   pivPlaneX,
@@ -407,11 +360,16 @@ export function WindTunnelCanvas({
   presetNonce,
 }: WindTunnelCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
   const stateRef = useRef({
     chassisMode,
+    runId,
     fieldMode,
     aeroMode,
     smokePreset,
+    smokeStyle,
+    rakeZ,
     showStreamlines,
     showPivPlane,
     pivPlaneX,
@@ -423,9 +381,12 @@ export function WindTunnelCanvas({
   });
   stateRef.current = {
     chassisMode,
+    runId,
     fieldMode,
     aeroMode,
     smokePreset,
+    smokeStyle,
+    rakeZ,
     showStreamlines,
     showPivPlane,
     pivPlaneX,
@@ -443,9 +404,8 @@ export function WindTunnelCanvas({
 
   const f1RigRef = useRef<F1GlbRig | null>(null);
   const f1SdfRef = useRef<AeroSdfVolume | null>(null);
+  const daRigRef = useRef<DrivAerGlbRig | null>(null);
   const activeSdfRef = useRef<AeroSdfVolume | null>(null);
-  const carInstRef = useRef<THREE.InstancedMesh | null>(null);
-  const carMatRef = useRef<THREE.ShaderMaterial | null>(null);
   const smokeRibbonsRef = useRef<{ group: THREE.Group; mat: THREE.ShaderMaterial } | null>(null);
   const pivPlaneRef = useRef<PivWakePlane | null>(null);
 
@@ -467,10 +427,9 @@ export function WindTunnelCanvas({
       smokeRibbonsRef.current = null;
     }
 
-    // Never draw straight car-less smoke ribbons before the 3D SDF & car finish mounting!
     if (!sdf) return;
 
-    const ribbons = buildVolumetricSmokeRibbons(sdf, s.chassisMode, s.aeroMode, s.smokePreset);
+    const ribbons = buildVolumetricSmokeRibbons(sdf, s.chassisMode, s.aeroMode, s.smokePreset, s.smokeStyle, s.rakeZ);
     ribbons.group.visible = s.showStreamlines;
     scene.add(ribbons.group);
     smokeRibbonsRef.current = ribbons;
@@ -483,55 +442,80 @@ export function WindTunnelCanvas({
     }
   };
 
-  // 1. Initialize WebGL studio renderer, PMREM softbox reflections, lights, controls, smoke particles, PIV plane & load 173k-tri 2026 F1 GLB + SDF ONCE
+  // 1. Initialize universal cross-device WebGL renderer, real wind-tunnel chamber, studio lights & load F1-26 GLB + SDF
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0e1110);
-    scene.fog = new THREE.Fog(0x0e1110, 11.5, 26.0);
-    sceneRef.current = scene;
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
 
-    const camera = new THREE.PerspectiveCamera(34, Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight), 0.1, 65);
-    const p0 = CAMERA_PRESETS.aero_34;
-    camera.position.set(...p0.pos);
-    cameraRef.current = camera;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
+      });
+    } catch (err) {
+      setWebglError(`WebGL could not initialize on this browser/device: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(host.clientWidth, host.clientHeight);
+    const lowTier = isMobile || isSoftwareOrLowTierGpu(renderer);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowTier ? 1.15 : 1.75));
+    renderer.setSize(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.14;
     host.appendChild(renderer.domElement);
 
-    const envTex = createStudioEnvironment(renderer);
-    scene.environment = envTex;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('WebGL graphics context paused by device GPU. Tap Reload to restore the 3D Wind Tunnel.');
+    };
+    const onContextRestored = () => setWebglError(null);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
-    const amb = new THREE.HemisphereLight(0xf4f6f2, 0x101312, 0.58);
-    scene.add(amb);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0e1110);
+    scene.fog = new THREE.Fog(0x0e1110, 14.0, 28.0);
+    sceneRef.current = scene;
 
-    const overheadKey = new THREE.DirectionalLight(0xfffdf8, 2.45);
-    overheadKey.position.set(-1.5, 7.8, 2.8);
+    const initW = Math.max(1, host.clientWidth);
+    const initH = Math.max(1, host.clientHeight);
+    const camera = new THREE.PerspectiveCamera(computeResponsiveFov(initW, initH), initW / initH, 0.1, 60);
+    const p0 = getScaledPresetPose('aero_34', initW, initH);
+    camera.position.copy(p0.pos);
+    cameraRef.current = camera;
+
+    // Device-safe PMREM reflection map (gracefully skipped on phones, WebGL1 & software renderers without breaking render!)
+    const envTex = lowTier ? null : tryCreateStudioEnvironment(renderer);
+    if (envTex) scene.environment = envTex;
+
+    // Strong 4-light architectural studio rig guarantees bright glossy cars even without PMREM envMap!
+    scene.add(new THREE.HemisphereLight(0xf6f8f5, 0x161b19, envTex ? 0.65 : 1.05));
+
+    const overheadKey = new THREE.DirectionalLight(0xfffdf8, envTex ? 2.4 : 2.9);
+    overheadKey.position.set(-1.2, 7.5, 2.6);
     scene.add(overheadKey);
 
-    const frontKey = new THREE.DirectionalLight(0xf4f6fa, 1.65);
-    frontKey.position.set(-6.5, 3.2, 4.5);
+    const frontKey = new THREE.DirectionalLight(0xf2f6fa, envTex ? 1.65 : 2.1);
+    frontKey.position.set(-6.5, 3.0, 4.6);
     scene.add(frontKey);
 
-    const rearRim = new THREE.DirectionalLight(0xc2d0e2, 1.55);
-    rearRim.position.set(6.5, 2.6, -4.8);
+    const rearRim = new THREE.DirectionalLight(0xc2d2e4, envTex ? 1.5 : 1.9);
+    rearRim.position.set(6.5, 2.8, -4.6);
     scene.add(rearRim);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(...p0.target);
+    controls.target.copy(p0.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
-    controls.minDistance = 2.1;
-    controls.maxDistance = 13.0;
-    controls.maxPolarAngle = Math.PI * 0.492;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 13.5;
+    controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
     controlsRef.current = controls;
 
@@ -540,16 +524,16 @@ export function WindTunnelCanvas({
     };
     controls.addEventListener('start', cancelPresetGlide);
 
-    const { group: floorGroup, beltMat } = buildRollingSteelBelt();
-    scene.add(floorGroup);
+    // Mount Real Architectural Wind-Tunnel Chamber + Moving Steel Belt + Overhead Ceiling Bays!
+    const { group: tunnelGroup, ceilingGroup, beltMat } = buildRealWindTunnelChamber();
+    scene.add(tunnelGroup);
 
-    // Keep silky laminar volumetric smoke ribbons clean (no noisy white particle dust!)
     const piv = createPivWakePlane();
     piv.group.visible = stateRef.current.showPivPlane;
     scene.add(piv.group);
     pivPlaneRef.current = piv;
 
-    // Load real 173,082-tri 2026 FIA F1 GLB + exact 96x40x48 3D Signed Distance Field in parallel!
+    // Load 2026 F1 GLB + exact 3D SDF in parallel
     void Promise.all([loadF12026GlbRig(), loadF12026Sdf()])
       .then(([rig, sdf]) => {
         if (disposed) {
@@ -570,12 +554,14 @@ export function WindTunnelCanvas({
       })
       .catch((err) => {
         console.error('Failed to load 2026 F1 GLB/SDF:', err);
+        setWebglError(`Unable to load 3D F1-26 model: ${err instanceof Error ? err.message : String(err)}`);
       });
 
     const ro = new ResizeObserver(() => {
       if (!host) return;
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
+      camera.fov = computeResponsiveFov(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -598,10 +584,9 @@ export function WindTunnelCanvas({
 
       if (beltMat.uniforms.uTime && beltMat.uniforms.uWind) {
         beltMat.uniforms.uTime.value = simTime;
-        beltMat.uniforms.uWind.value = s.showStreamlines ? windFactor : 0.2 * windFactor;
+        beltMat.uniforms.uWind.value = s.showStreamlines ? windFactor : 0.22 * windFactor;
       }
 
-      // Spin 18-inch Pirelli slick wheels cleanly around exact axle centers proportional to tunnel speed
       if (f1RigRef.current && f1RigRef.current.group.visible && !reducedMotion) {
         const spin = (s.windSpeedMs / 0.36) * dt * 0.26;
         for (const w of f1RigRef.current.wheels) {
@@ -609,22 +594,13 @@ export function WindTunnelCanvas({
         }
       }
 
-      if (carMatRef.current) {
-        const u = carMatRef.current.uniforms;
-        if (u.uMorph) {
-          const cur = Number(u.uMorph.value);
-          u.uMorph.value = reducedMotion ? s.morphBlend : cur + (s.morphBlend - cur) * Math.min(1, dt * 14);
-        }
-        if (u.uExag) {
-          const curE = Number(u.uExag.value);
-          u.uExag.value = reducedMotion ? s.visualExag : curE + (s.visualExag - curE) * Math.min(1, dt * 12);
-        }
-      }
-
       if (smokeRibbonsRef.current) {
         smokeRibbonsRef.current.group.visible = s.showStreamlines;
         if (smokeRibbonsRef.current.mat.uniforms.uTime) {
           smokeRibbonsRef.current.mat.uniforms.uTime.value = simTime;
+        }
+        if (smokeRibbonsRef.current.mat.uniforms.uVelocityMode) {
+          smokeRibbonsRef.current.mat.uniforms.uVelocityMode.value = s.smokeStyle === 'velocity' ? 1.0 : 0.0;
         }
       }
 
@@ -638,8 +614,10 @@ export function WindTunnelCanvas({
       }
 
       controls.autoRotate = s.autoRotate && !reducedMotion && !camGoalRef.current;
-      controls.autoRotateSpeed = 0.48;
+      controls.autoRotateSpeed = 0.45;
       controls.update();
+      // Cutaway ceiling automatically when looking from above (Plan top-down preset) so car stays 100% unobstructed!
+      ceilingGroup.visible = camera.position.y < 3.25;
       renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(animate);
@@ -649,10 +627,13 @@ export function WindTunnelCanvas({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener('start', cancelPresetGlide);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
       f1RigRef.current?.dispose();
+      daRigRef.current?.dispose();
       piv.dispose();
-      envTex.dispose();
+      envTex?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
@@ -661,48 +642,72 @@ export function WindTunnelCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 2. Switch chassis (173k-tri F1-26 GLB or real 4,096-patch DrivAerML) and update active 3D SDF + smoke rake
+  // 2. Switch cleanly between 173k-tri F1-26 GLB and REAL Class-A OpenFOAM DrivAerML CAD GLBs (zero polka dots!)
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-
-    if (carInstRef.current) {
-      scene.remove(carInstRef.current);
-      carInstRef.current.geometry.dispose();
-      (carInstRef.current.material as THREE.Material).dispose();
-      carInstRef.current = null;
-      carMatRef.current = null;
-    }
+    let cancelled = false;
 
     if (chassisMode === 'f1_26') {
+      if (daRigRef.current) daRigRef.current.group.visible = false;
       if (f1RigRef.current) {
         f1RigRef.current.group.visible = true;
         applyF1GlbAppearance(f1RigRef.current, mesh, fieldMode, morphBlend, visualExag, aeroMode);
       }
       activeSdfRef.current = f1SdfRef.current;
       rebuildSmokeAndPiv();
-    } else if (mesh) {
-      if (f1RigRef.current) f1RigRef.current.group.visible = false;
-      const { inst, mat } = buildSmoothDrivAerCar(mesh, fieldMode);
-      if (mat.uniforms.uMorph) mat.uniforms.uMorph.value = stateRef.current.morphBlend;
-      if (mat.uniforms.uExag) mat.uniforms.uExag.value = stateRef.current.visualExag;
-      scene.add(inst);
-      carInstRef.current = inst;
-      carMatRef.current = mat;
-
-      activeSdfRef.current = buildDrivAerSdf(mesh);
-      rebuildSmokeAndPiv();
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chassisMode, mesh]);
 
-  // 3. Recompute RK4 smoke ribbons & PIV wake plane whenever 2026 Active Aero mode (Z/X) or Smoke Rake preset changes!
+    // DrivAerML Class-A CAD mode
+    if (f1RigRef.current) f1RigRef.current.group.visible = false;
+
+    const targetModelId = [350, 11, 428, 19, 337].includes(runId) ? runId : 350;
+    const mountDrivAer = (rig: DrivAerGlbRig) => {
+      if (cancelled) return;
+      rig.group.visible = true;
+      applyDrivAerGlbAppearance(rig, stateRef.current.mesh, stateRef.current.fieldMode, stateRef.current.morphBlend, stateRef.current.visualExag);
+      if (stateRef.current.mesh) {
+        activeSdfRef.current = buildDrivAerSdf(stateRef.current.mesh);
+        rebuildSmokeAndPiv();
+      }
+    };
+
+    if (daRigRef.current && daRigRef.current.runId === targetModelId) {
+      mountDrivAer(daRigRef.current);
+    } else {
+      void loadDrivAerGlbRig(targetModelId)
+        .then((rig) => {
+          if (cancelled || !sceneRef.current) {
+            rig.dispose();
+            return;
+          }
+          if (daRigRef.current) {
+            sceneRef.current.remove(daRigRef.current.group);
+            daRigRef.current.dispose();
+          }
+          sceneRef.current.add(rig.group);
+          daRigRef.current = rig;
+          mountDrivAer(rig);
+        })
+        .catch((err) => {
+          console.error('Failed to load DrivAerML Class-A GLB:', err);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chassisMode, runId, mesh]);
+
+  // 3. Recompute silky RK4 smoke ribbons whenever 2026 Active Aero, Smoke Preset, or Lateral Rake Sweep Z changes!
   useEffect(() => {
     rebuildSmokeAndPiv();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aeroMode, smokePreset]);
+  }, [aeroMode, smokePreset, rakeZ]);
 
-  // 4. Update Traversing PIV Laser Wake Plane slice when toggled or scrubbed along X
+  // 4. Update Motorized Traversing PIV Laser Wake Plane slice
   useEffect(() => {
     if (!pivPlaneRef.current) return;
     pivPlaneRef.current.group.visible = showPivPlane;
@@ -711,23 +716,22 @@ export function WindTunnelCanvas({
     }
   }, [showPivPlane, pivPlaneX, chassisMode, aeroMode]);
 
-  // 5. Fast live appearance / CUDA surface / Active Aero wing pitch updates (< 8ms!)
+  // 5. Fast live appearance / CUDA surface / Active Aero wing pitch updates
   useEffect(() => {
     if (chassisMode === 'f1_26' && f1RigRef.current) {
       applyF1GlbAppearance(f1RigRef.current, mesh, fieldMode, morphBlend, visualExag, aeroMode);
-    } else if (chassisMode === 'drivaer' && carInstRef.current && mesh) {
-      updateDrivAerColors(carInstRef.current, mesh, fieldMode);
+    } else if (chassisMode === 'drivaer' && daRigRef.current) {
+      applyDrivAerGlbAppearance(daRigRef.current, mesh, fieldMode, morphBlend, visualExag);
     }
   }, [chassisMode, fieldMode, morphBlend, visualExag, aeroMode, mesh]);
 
-  // 6. Smooth interruptible camera preset glide
+  // 6. Interruptible camera preset glide (responsive to portrait mobile vs landscape desktop!)
   useEffect(() => {
     if (presetNonce === 0) return;
-    const p = CAMERA_PRESETS[cameraPreset];
-    camGoalRef.current = {
-      pos: new THREE.Vector3(...p.pos),
-      target: new THREE.Vector3(...p.target),
-    };
+    const host = hostRef.current;
+    const w = Math.max(1, host?.clientWidth ?? window.innerWidth);
+    const h = Math.max(1, host?.clientHeight ?? window.innerHeight);
+    camGoalRef.current = getScaledPresetPose(cameraPreset, w, h);
   }, [cameraPreset, presetNonce]);
 
   return (
@@ -736,9 +740,23 @@ export function WindTunnelCanvas({
       className="tunnel-canvas"
       aria-label={
         chassisMode === 'f1_26'
-          ? 'Interactive 3D 2026 FIA Formula 1 Wind Tunnel with SDF Smoke Rake, Active Aero & Live RTX 4060 Ti CUDA'
+          ? 'Interactive 3D 2026 FIA Formula 1 Wind Tunnel'
           : 'Interactive 3D DrivAerML OpenFOAM HRLES Wind Tunnel'
       }
-    />
+    >
+      {webglError && (
+        <div className="hero-loading-badge mono" role="alert">
+          <span>{webglError}</span>
+          <button
+            type="button"
+            className="pill-outline"
+            style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+            onClick={() => window.location.reload()}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

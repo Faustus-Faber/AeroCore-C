@@ -9,6 +9,7 @@ import type {
   ChassisMode,
   DisplayFieldMode,
   SmokeRakePreset,
+  SmokeStyle,
 } from '../types/aero';
 import { FIELD_SPECS } from '../lib/colormaps';
 import { WindTunnelCanvas } from './WindTunnelCanvas';
@@ -57,14 +58,15 @@ const CAMERA_VIEWS: { id: CameraPreset; label: string }[] = [
 ];
 
 const SMOKE_PRESETS: { id: SmokeRakePreset; label: string }[] = [
-  { id: 'centerline', label: 'Centerline' },
-  { id: 'full', label: 'Full Matrix' },
+  { id: 'centerline', label: 'Vertical Comb' },
+  { id: 'full', label: 'Full Tunnel' },
   { id: 'vortices', label: 'Wing Vortices' },
   { id: 'underfloor', label: 'Underfloor' },
 ];
 
 const PILL_SPRING = { type: 'spring' as const, bounce: 0, duration: 0.28 };
 const DRAWER_SPRING = { type: 'spring' as const, bounce: 0, duration: 0.34 };
+const IS_CLOUD = import.meta.env.PROD;
 
 export function HeroWindTunnel({
   benchmark,
@@ -86,13 +88,15 @@ export function HeroWindTunnel({
   const [fieldMode, setFieldMode] = useState<DisplayFieldMode>('livery');
   const [aeroMode, setAeroMode] = useState<AeroMode>('z_corner');
   const [smokePreset, setSmokePreset] = useState<SmokeRakePreset>('centerline');
+  const [smokeStyle, setSmokeStyle] = useState<SmokeStyle>('glycol');
+  const [rakeZ, setRakeZ] = useState<number>(0.0);
   const [showStreamlines, setShowStreamlines] = useState<boolean>(true);
-  const [showPivPlane, setShowPivPlane] = useState<boolean>(false); // Clean toggleable PIV laser wake plane (off on initial hero frame so car shines!)
+  const [showPivPlane, setShowPivPlane] = useState<boolean>(false);
   const [pivPlaneX, setPivPlaneX] = useState<number>(2.55);
   const [morphBlend, setMorphBlend] = useState<number>(0.0);
   const [visualExag, setVisualExag] = useState<number>(18);
-  const [windSpeedMs, setWindSpeedMs] = useState<number>(50.0); // FIA 2026 wind tunnel limit = 50 m/s (180 km/h)
-  const [autoRotate, setAutoRotate] = useState<boolean>(false); // Calm studio framing so smoke & PIV wake read cleanly!
+  const [windSpeedMs, setWindSpeedMs] = useState<number>(50.0);
+  const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('aero_34');
   const [presetNonce, setPresetNonce] = useState<number>(0);
 
@@ -134,13 +138,16 @@ export function HeroWindTunnel({
 
   return (
     <section id="tunnel" className="hero-stage">
-      {/* Real 173k-Tri 2026 FIA F1 + Exact 3D SDF Smoke Rake + Traversing PIV Wake Plane + Live CUDA */}
+      {/* Universal Cross-Device WebGL Wind Tunnel Chamber + 173k F1-26 & Class-A DrivAerML CAD */}
       <WindTunnelCanvas
         mesh={car?.mesh ?? null}
+        runId={selectedRunId}
         chassisMode={chassisMode}
         fieldMode={fieldMode}
         aeroMode={aeroMode}
         smokePreset={smokePreset}
+        smokeStyle={smokeStyle}
+        rakeZ={rakeZ}
         showStreamlines={showStreamlines}
         showPivPlane={showPivPlane}
         pivPlaneX={pivPlaneX}
@@ -155,7 +162,6 @@ export function HeroWindTunnel({
       <div className="hero-top-vignette" aria-hidden="true" />
       <div className="hero-bottom-vignette" aria-hidden="true" />
 
-      {/* Quiet Editorial Title Lockup & Top-Right Live Telemetry Figures */}
       <div className="hero-editorial-top">
         <div className="hero-headline-block">
           <div className="hero-kicker mono">
@@ -163,7 +169,7 @@ export function HeroWindTunnel({
             <span>
               {isF1
                 ? `2026 FIA F1-26 (3400 MM WB · 1900 MM W) · ${aeroMode === 'z_corner' ? 'Z-MODE CORNER' : 'X-MODE STRAIGHT'}`
-                : `DRIVAERML RUN_${selectedRunId} · VERIFIED AUTOCFD5 BENCHMARK`}
+                : `DRIVAERML RUN_${selectedRunId} · CLASS-A OPENFOAM CAD`}
             </span>
           </div>
           <h1 className="hero-title display">
@@ -172,11 +178,11 @@ export function HeroWindTunnel({
           <p className="hero-sub">
             {isF1 ? (
               <>
-                Real 173k-triangle 2026 FIA F1 geometry in a <strong>3D SDF + vortex + PIV wake tunnel</strong> powered live by Bare-C CUDA <span className="mono">sm_89</span> inference &amp; single-RADG adjoint.
+                Real 173k-tri 2026 FIA F1 chassis on a <strong>moving-belt rolling-road wind tunnel</strong> with 3D SDF glycol smoke, traversing PIV gantry &amp; Bare-C CUDA surface fields.
               </>
             ) : (
               <>
-                Real 4,096-patch OpenFOAM surface mesh · verified <strong>{benchmark.summary.constref.fused_mae.toFixed(2)} ct</strong> constref MAE (beats AutoCFD5 9.41 ct scratch baseline).
+                Real Class-A DrivAerML CAD geometry mapped with 4,096 OpenFOAM HRLES patches · verified <strong>{benchmark.summary.constref.fused_mae.toFixed(2)} ct</strong> constref MAE (beats 9.41 ct).
               </>
             )}
           </p>
@@ -210,9 +216,9 @@ export function HeroWindTunnel({
           </div>
 
           <div className="hero-stat">
-            <span className="hero-stat-label">RTX 4060 Ti</span>
+            <span className="hero-stat-label">{IS_CLOUD ? 'CUDA Ref Speed' : 'Live CUDA GPU'}</span>
             <span className="hero-stat-val">{tel ? `${tel.single_pass_ms.toFixed(2)} ms` : '1.42 ms'}</span>
-            <span className="hero-stat-sub">{tel ? `${tel.watts.toFixed(1)} W · NVML` : '9.6 W · NVML'}</span>
+            <span className="hero-stat-sub">{IS_CLOUD ? 'Universal WebGL · Any GPU' : tel ? `${tel.watts.toFixed(1)} W · RTX 4060 Ti` : '9.6 W · NVML'}</span>
           </div>
         </div>
       </div>
@@ -231,7 +237,6 @@ export function HeroWindTunnel({
         ))}
       </div>
 
-      {/* Scientific CFD Colorbar (shown when viewing CUDA surface overlay) */}
       <AnimatePresence>
         {activeFieldSpec && (
           <motion.div
@@ -258,7 +263,7 @@ export function HeroWindTunnel({
       {loadingCar && (
         <div className="hero-loading-badge mono" role="status" aria-live="polite">
           <span className="tunnel-spinner" />
-          <span>Running RTX 4060 Ti CUDA inference + FIA adjoint…</span>
+          <span>{IS_CLOUD ? 'Loading verified CUDA surface field…' : 'Running RTX 4060 Ti CUDA inference…'}</span>
         </div>
       )}
 
@@ -269,17 +274,16 @@ export function HeroWindTunnel({
             type="button"
             className="pill-outline"
             style={{ height: 26, padding: '0 10px', fontSize: 11 }}
-            onClick={() => onRunLiveCuda(selectedRunId, morphMm, objective)}
+            onClick={() => onSwitchChassis('f1_26')}
           >
-            Retry
+            Back to F1-26
           </button>
         </div>
       )}
 
-      {/* Signature 80k.ch Floating Obsidian Command Pill (with centered 1px top silver catchlight!) */}
+      {/* Signature 80k.ch Floating Obsidian Command Pill */}
       <div className="command-dock-wrap">
         <div className="command-pill" role="toolbar" aria-label="Wind Tunnel Controls">
-          {/* Chassis Switch */}
           <div className="cmd-group" role="radiogroup" aria-label="Chassis Mode">
             {(
               [
@@ -306,7 +310,6 @@ export function HeroWindTunnel({
 
           <span className="cmd-sep" aria-hidden="true" />
 
-          {/* Live CUDA Surface Field Modes */}
           <div className="cmd-group" role="radiogroup" aria-label="Surface Visualization Field">
             {activeFieldList.map((item) => {
               const active = fieldMode === item.mode;
@@ -328,7 +331,6 @@ export function HeroWindTunnel({
 
           <span className="cmd-sep" aria-hidden="true" />
 
-          {/* Authentic 2026 Wind-Tunnel Test Instruments */}
           <div className="cmd-group">
             {isF1 && (
               <button
@@ -344,7 +346,7 @@ export function HeroWindTunnel({
               type="button"
               className={`cmd-toggle ${showStreamlines ? 'on' : ''}`}
               onClick={() => setShowStreamlines((v) => !v)}
-              title="Toggle Upstream Smoke Rake & Volumetric Ribbons"
+              title="Toggle Upstream Glycol Smoke Rake"
             >
               Smoke
             </button>
@@ -352,7 +354,7 @@ export function HeroWindTunnel({
               type="button"
               className={`cmd-toggle mono ${showPivPlane ? 'on' : ''}`}
               onClick={() => setShowPivPlane((v) => !v)}
-              title="Toggle Traversing PIV Laser Wake Plane"
+              title="Toggle Motorized Overhead PIV Laser Wake Gantry"
             >
               PIV
             </button>
@@ -380,7 +382,7 @@ export function HeroWindTunnel({
         </div>
       </div>
 
-      {/* Apple-Design Spring Slide-Over Wind-Tunnel Instrumentation & FIA Adjoint Drawer (ZERO Canvas Blur!) */}
+      {/* Apple-Design Spring Slide-Over Wind-Tunnel Instrumentation & FIA Adjoint Drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <>
@@ -406,7 +408,11 @@ export function HeroWindTunnel({
                     {isF1 ? '2026 F1 Wind Tunnel · CUDA' : `DrivAerML run_${selectedRunId}`}
                   </h2>
                   <p className="drawer-sub mono">
-                    {tel ? `${tel.gpu} · ${tel.single_pass_ms.toFixed(2)} ms · ${tel.watts.toFixed(1)} W` : 'RTX 4060 Ti'}
+                    {IS_CLOUD
+                      ? `WebGL (Any Device) · CUDA Snapshot ${tel ? `${tel.single_pass_ms.toFixed(2)} ms` : '3.10 ms'}`
+                      : tel
+                        ? `${tel.gpu} · ${tel.single_pass_ms.toFixed(2)} ms · ${tel.watts.toFixed(1)} W`
+                        : 'RTX 4060 Ti'}
                   </p>
                 </div>
                 <button
@@ -420,9 +426,9 @@ export function HeroWindTunnel({
               </div>
 
               <div className="drawer-body">
-                {/* Real Wind-Tunnel Test Controls (Smoke Rake, Active Aero, Traversing PIV Plane) */}
+                {/* Real Wind-Tunnel Test Instruments */}
                 <div className="drawer-section">
-                  <span className="section-micro-label">Wind-Tunnel Smoke Rake &amp; PIV Instruments</span>
+                  <span className="section-micro-label">Wind-Tunnel Smoke Comb, Active Aero &amp; PIV Gantry</span>
 
                   {isF1 && (
                     <div className="segmented-row" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
@@ -444,6 +450,29 @@ export function HeroWindTunnel({
                   )}
 
                   <div className="segmented-row" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                    <button
+                      type="button"
+                      className={`seg-pill ${smokeStyle === 'glycol' ? 'active' : ''}`}
+                      onClick={() => {
+                        setSmokeStyle('glycol');
+                        setShowStreamlines(true);
+                      }}
+                    >
+                      Glycol Mist (Real)
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-pill ${smokeStyle === 'velocity' ? 'active' : ''}`}
+                      onClick={() => {
+                        setSmokeStyle('velocity');
+                        setShowStreamlines(true);
+                      }}
+                    >
+                      Velocity CFD Color
+                    </button>
+                  </div>
+
+                  <div className="segmented-row" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                     {SMOKE_PRESETS.map((sp) => (
                       <button
                         key={sp.id}
@@ -459,9 +488,31 @@ export function HeroWindTunnel({
                     ))}
                   </div>
 
+                  {smokePreset === 'centerline' && (
+                    <div className="control-row">
+                      <div className="control-label-row">
+                        <label htmlFor="rake-z">Lateral Smoke Comb Sweep (Z)</label>
+                        <span className="mono">{rakeZ >= 0 ? '+' : ''}{rakeZ.toFixed(2)} m</span>
+                      </div>
+                      <input
+                        id="rake-z"
+                        type="range"
+                        min={-0.88}
+                        max={0.88}
+                        step={0.04}
+                        value={rakeZ}
+                        onChange={(e) => {
+                          setRakeZ(Number(e.target.value));
+                          setShowStreamlines(true);
+                        }}
+                        className="studio-slider"
+                      />
+                    </div>
+                  )}
+
                   <div className="control-row">
                     <div className="control-label-row">
-                      <label htmlFor="piv-x">Traversing PIV Laser Wake Slice (X)</label>
+                      <label htmlFor="piv-x">Traversing PIV Laser Gantry (X)</label>
                       <span className="mono">{pivPlaneX >= 0 ? '+' : ''}{pivPlaneX.toFixed(2)} m</span>
                     </div>
                     <input
@@ -481,7 +532,7 @@ export function HeroWindTunnel({
 
                   <div className="control-row">
                     <div className="control-label-row">
-                      <label htmlFor="wind-speed">Rolling-Road Wind Speed (FIA Cap 50 m/s)</label>
+                      <label htmlFor="wind-speed">Rolling-Road Belt Speed (FIA Cap 50 m/s)</label>
                       <span className="mono">
                         {windSpeedMs.toFixed(1)} m/s ({Math.round(windSpeedMs * 3.6)} km/h)
                       </span>
@@ -499,10 +550,9 @@ export function HeroWindTunnel({
                   </div>
                 </div>
 
-                {/* Quick DrivAerML Selector when in DrivAerML mode */}
                 {!isF1 && (
                   <div className="drawer-section">
-                    <span className="section-micro-label">Select Real OpenFOAM Car (95 Loaded)</span>
+                    <span className="section-micro-label">Select Real OpenFOAM Car</span>
                     <select
                       className="studio-select mono"
                       value={selectedRunId}
@@ -517,10 +567,9 @@ export function HeroWindTunnel({
                   </div>
                 )}
 
-                {/* Force Ledger */}
                 {f && (
                   <div className="drawer-section">
-                    <span className="section-micro-label">Live RTX 4060 Ti CUDA Force Ledger</span>
+                    <span className="section-micro-label">Aerodynamic Force Ledger</span>
                     <div className="ledger-grid mono">
                       <div className="ledger-tile">
                         <span className="ledger-tile-label">{isF1 ? 'CUDA Fused Cd' : '3-View Fused Cd'}</span>
@@ -559,7 +608,6 @@ export function HeroWindTunnel({
                   </div>
                 )}
 
-                {/* FIA Article F4.7.5a(v) Single-RADG Adjoint Workbench */}
                 <div className="drawer-section">
                   <span className="section-micro-label">FIA Article F4.7.5a(v) Single-RADG Adjoint</span>
 
@@ -607,7 +655,13 @@ export function HeroWindTunnel({
                     onClick={() => onRunLiveCuda(selectedRunId, morphMm, objective)}
                   >
                     <PlayBoltIcon size={14} />
-                    <span>{loadingCar ? 'Executing CUDA Kernel…' : 'Run Live RTX 4060 Ti Adjoint'}</span>
+                    <span>
+                      {loadingCar
+                        ? 'Computing Surface Adjoint…'
+                        : IS_CLOUD
+                          ? 'Load Verified CUDA Adjoint'
+                          : 'Run Live RTX 4060 Ti Adjoint'}
+                    </span>
                   </button>
 
                   <div className="control-row" style={{ marginTop: 4 }}>
@@ -640,6 +694,7 @@ export function HeroWindTunnel({
                         style={{ height: 28, padding: '0 11px', fontSize: 11 }}
                         onClick={() => {
                           setMorphBlend(0);
+                          setRakeZ(0);
                           setPivPlaneX(2.55);
                           setAeroMode('z_corner');
                           triggerPreset('aero_34');
@@ -670,15 +725,14 @@ export function HeroWindTunnel({
                   )}
                 </div>
 
-                {/* Honest Scientific Provenance & CC BY 4.0 Attribution */}
                 <div className="provenance-note">
                   {isF1 ? (
                     <>
-                      <strong>Scientific Note &amp; Attribution:</strong> Surface Cp/shear/adjoint values execute live on your RTX 4060 Ti over 4,096 triangles extracted from the 173k-tri 2026 F1 mesh (<em>“F1 2026 concept”</em> by Qvist_Designs, <strong>CC BY 4.0</strong>, adapted with SDF wind-tunnel flow &amp; live CUDA vertex fields). Smoke rake &amp; PIV sheet visualize 3D SDF-deflected potential/Lamb-Oseen vortex flow; switch to <strong>DrivAerML (95)</strong> for official <span className="mono">8.91 ct</span> OpenFOAM HRLES validation.
+                      <strong>Universal WebGL + CUDA Provenance:</strong> Renders cleanly on any laptop, Mac, phone, or GPU via standard WebGL. Surface Cp/shear/adjoint values were computed by Bare-C CUDA <span className="mono">GeoTransolver-C</span> on 4,096 triangles extracted from <em>“F1 2026 concept”</em> (Qvist_Designs, <strong>CC BY 4.0</strong>). Switch to <strong>DrivAerML (95)</strong> for official <span className="mono">8.91 ct</span> OpenFOAM HRLES Class-A CAD validation.
                     </>
                   ) : (
                     <>
-                      <strong>Verified OpenFOAM HRLES Benchmark:</strong> Real 4,096-patch DrivAerML surface mesh evaluated strictly mesh-only (<span className="mono">8.91 ct</span> constref MAE vs AutoCFD5 <span className="mono">9.41 ct</span> scratch baseline).
+                      <strong>Real OpenFOAM Class-A CAD:</strong> Decimated directly from the official HuggingFace <span className="mono">neashton/drivaerml</span> CAD STL (<span className="mono">8.91 ct</span> constref MAE vs AutoCFD5 <span className="mono">9.41 ct</span> scratch baseline).
                     </>
                   )}
                 </div>

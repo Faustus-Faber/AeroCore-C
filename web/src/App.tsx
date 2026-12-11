@@ -227,7 +227,7 @@ export function App() {
         ) : !benchmark ? (
           <div className="state-center">
             <div className="tunnel-spinner" />
-            <p className="mono muted">Loading 95 real OpenFOAM HRLES cars &amp; RTX 4060 Ti checkpoints…</p>
+            <p className="mono muted">Loading 95 real OpenFOAM HRLES cars &amp; 3D Wind Tunnel…</p>
           </div>
         ) : (
           <>

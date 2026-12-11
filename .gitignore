@@ -22,9 +22,9 @@ web/node_modules/
 web/dist/
 web/.vercel/
 
-# Keep web-ready 3D F1 assets, SDF, and verified pre-computed RTX 4060 Ti CUDA JSONs
-!web/public/models/f1-2026.glb
-!web/public/models/f1-2026.sdf.bin
+# Keep web-ready 3D F1 & Class-A DrivAerML CAD assets, SDF, and verified RTX 4060 Ti CUDA JSONs
+!web/public/models/*.glb
+!web/public/models/*.sdf.bin
 !web/public/data/*.json
 
 # OS & editor files

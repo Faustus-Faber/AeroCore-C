@@ -154,7 +154,7 @@ export function FleetShowcase({
       tag: '2026 FIA F1 · 173k-Tri + SDF + CUDA',
       tagCrimson: true,
       name: 'F1-26 Active Aero',
-      sub: '3400 mm wheelbase · Z/X-Mode wings · live RTX 4060 Ti CUDA adjoint',
+      sub: '3400 mm wheelbase · Z/X-Mode wings · universal WebGL + CUDA adjoint fields',
       specs: [
         { k: 'FIA Adjoint ΔCd', v: '-0.52 ct' },
         { k: 'CUDA Inference', v: '3.11 ms' },
@@ -181,7 +181,7 @@ export function FleetShowcase({
         sub: item.sub,
         accentCp: item.accentCp,
         specs: [
-          { k: '3-View Fused Cd', v: row ? row.cd_fus_cr.toFixed(4) : '—' },
+          { k: 'ConstRef Cd', v: row ? row.cd_fus_cr.toFixed(4) : '—' },
           { k: 'vs OpenFOAM GT', v: row ? `${errCts >= 0 ? '+' : ''}${errCts.toFixed(2)} ct` : '—' },
           { k: 'Surface Cp L2', v: row ? `${row.cp_l2.toFixed(1)}%` : '—' },
           { k: 'Uncertainty u', v: row ? `${row.ood_u.toFixed(2)} ct` : '—' },
@@ -287,7 +287,7 @@ export function FleetShowcase({
               Complete 95-Car Real OpenFOAM HRLES Index (11 Train · 34 Val · 50 Test)
             </span>
             <span className="mono muted" style={{ fontSize: 11.5 }}>
-              Click any run to execute live RTX 4060 Ti CUDA inference in 3D
+              Click any run to inspect its verified OpenFOAM aerodynamic ledger &amp; 3D wind-tunnel model
             </span>
           </div>
           <div className="catalog-chips mono">

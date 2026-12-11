@@ -170,7 +170,7 @@ export default defineConfig({
     strictPort: true,
   },
   build: {
-    target: 'es2022',
+    target: 'es2020',
     sourcemap: false,
     rollupOptions: {
       output: {

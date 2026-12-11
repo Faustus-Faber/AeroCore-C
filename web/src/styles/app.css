@@ -455,6 +455,7 @@
 
 .cmd-btn {
   position: relative;
+  isolation: isolate;
   height: 32px;
   padding: 0 12px;
   border: none;
@@ -470,13 +471,16 @@
   transition: color 150ms ease, background-color 150ms ease;
 }
 
-.cmd-btn:hover {
+.cmd-btn:not(.active):hover {
   color: #F4F5F2;
   background: rgba(255, 255, 255, 0.06);
 }
 
-.cmd-btn.active {
+.cmd-btn.active,
+.cmd-btn.active:hover,
+.cmd-btn.active:focus-visible {
   color: #0E1110;
+  background: transparent;
 }
 
 .cmd-btn-pill-bg {
@@ -485,11 +489,13 @@
   border-radius: var(--radius-pill);
   background: #F4F5F2;
   z-index: 0;
+  pointer-events: none;
 }
 
 .cmd-btn-label {
   position: relative;
-  z-index: 1;
+  z-index: 2;
+  color: inherit;
 }
 
 .cmd-toggle {
@@ -1680,25 +1686,79 @@
 }
 
 @media (max-width: 760px) {
+  .lux-header {
+    height: 60px;
+  }
   .lux-header-inner,
   .editorial-section,
   .lux-footer {
-    padding-left: 18px;
-    padding-right: 18px;
+    padding-left: 16px;
+    padding-right: 16px;
   }
   .lux-nav {
     display: none;
   }
+  .hero-stage {
+    height: calc(100svh - 60px);
+    min-height: 540px;
+  }
   .hero-editorial-top {
-    left: 18px;
-    right: 18px;
-    top: 18px;
+    left: 16px;
+    right: 16px;
+    top: 14px;
+  }
+  .hero-kicker {
+    font-size: 9.5px;
+    letter-spacing: 0.11em;
+    margin-bottom: 6px;
+  }
+  .hero-title {
+    font-size: 27px;
+    line-height: 1.08;
+  }
+  .hero-sub {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.4;
+    max-width: 44ch;
   }
   .hero-cam-strip {
     display: none;
   }
+  .hero-colorbar {
+    left: 14px;
+    bottom: 108px;
+    width: 186px;
+    padding: 8px 10px;
+  }
+  .command-dock-wrap {
+    bottom: 12px;
+    padding: 0 10px;
+  }
   .command-pill {
-    overflow-x: auto;
-    justify-content: flex-start;
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 18px;
+    padding: 6px 8px;
+    gap: 5px 6px;
+    overflow: hidden;
+    scrollbar-width: none;
+  }
+  .command-pill::-webkit-scrollbar {
+    display: none;
+  }
+  .cmd-sep {
+    display: none;
+  }
+  .cmd-btn,
+  .cmd-toggle {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 10.5px;
+  }
+  .cmd-cta {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 10.5px;
   }
 }

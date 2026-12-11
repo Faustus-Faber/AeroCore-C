@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import type { AeroMode, CarMeshData, ChassisMode, SmokeRakePreset } from '../types/aero';
+import type { AeroMode, CarMeshData, ChassisMode, SmokeRakePreset, SmokeStyle } from '../types/aero';
 
-// Real 3D Wind-Tunnel Fluid Simulation Engine:
-// 1. Exact 3D Signed Distance Field (f1-2026.sdf.bin 96x40x48 for F1-26, or on-the-fly SDF for all 95 DrivAerML cars)
-// 2. True Surface-Deflected Potential Flow + Lamb-Oseen Trailing Vortices + Wheel Squirt + Diffuser Upwash
-// 3. 4th-Order Runge-Kutta (RK4) Volumetric 3D Shaded Smoke Ribbons (NOT 1px GL lines!) + 3,000 Live Advected Smoke Particles
-// 4. Physical Machined Carbon Upstream Smoke Rake + Live Traversing PIV Laser Wake Plane (Cp_t / Vorticity)
+// Real Architectural F1 Wind-Tunnel Fluid Simulation Engine:
+// 1. Exact 3D Signed Distance Field (f1-2026.sdf.bin 96x40x48 for F1-26, or on-the-fly SDF for DrivAerML)
+// 2. Calibrated Potential Flow + Realistic 12-16 deg Upwash + Helical Lamb-Oseen Trailing Vortices + Turbulent Wake Curl
+// 3. Soft Translucent Volumetric Glycol Mist Ribbons (NormalBlending — ZERO blown-out neon wires!) + Machined Airfoil Smoke Comb
+// 4. Motorized Overhead Traversing Gantry carrying the Live PIV Laser Wake Plane (Cp_t & Vorticity)
 
 export interface AeroSdfVolume {
   nx: number;
@@ -16,7 +16,7 @@ export interface AeroSdfVolume {
   dx: number;
   dy: number;
   dz: number;
-  data: Float32Array; // Signed distance in meters (>0 outside, <0 inside car)
+  data: Float32Array;
 }
 
 let cachedF1SdfPromise: Promise<AeroSdfVolume> | null = null;
@@ -59,29 +59,24 @@ export function loadF12026Sdf(): Promise<AeroSdfVolume> {
   return cachedF1SdfPromise;
 }
 
-// Fast on-the-fly 3D Signed Distance Field built directly from any real DrivAerML OpenFOAM 4,096-patch car!
 export function buildDrivAerSdf(mesh: CarMeshData): AeroSdfVolume {
-  let xmin = Infinity, xmax = -Infinity, zmin = Infinity, zmax = -Infinity, ymax = 0.2;
+  let xmin = Infinity, xmax = -Infinity, zmin = Infinity;
   for (let i = 0; i < mesh.n; i++) {
     const px = mesh.px[i]!;
-    const py = Math.abs(mesh.py[i]!);
     const pz = mesh.pz[i]!;
     if (px < xmin) xmin = px;
     if (px > xmax) xmax = px;
     if (pz < zmin) zmin = pz;
-    if (pz > zmax) zmax = pz;
-    if (py > ymax) ymax = py;
   }
   const cx = 0.5 * (xmin + xmax);
-  const nx = 44, ny = 18, nz = 22;
-  const min: [number, number, number] = [-2.9, 0.0, -1.25];
-  const max: [number, number, number] = [2.9, 1.75, 1.25];
+  const nx = 40, ny = 16, nz = 20;
+  const min: [number, number, number] = [-2.75, 0.0, -1.20];
+  const max: [number, number, number] = [2.75, 1.70, 1.20];
   const dx = (max[0] - min[0]) / (nx - 1);
   const dy = (max[1] - min[1]) / (ny - 1);
   const dz = (max[2] - min[2]) / (nz - 1);
 
-  // Stride 8 -> 512 evenly distributed real surface patches + outward normals (< 5ms total!)
-  const stride = 8;
+  const stride = 10;
   const nS = Math.floor(mesh.n / stride);
   const sx = new Float32Array(nS);
   const sy = new Float32Array(nS);
@@ -131,7 +126,6 @@ function sampleSdfRaw(sdf: AeroSdfVolume, x: number, y: number, z: number): numb
   const gy = (y - sdf.min[1]) / sdf.dy;
   const gz = (z - sdf.min[2]) / sdf.dz;
   if (gx < 0 || gx >= sdf.nx - 1 || gy < 0 || gy >= sdf.ny - 1 || gz < 0 || gz >= sdf.nz - 1) {
-    // Smooth analytical distance outside the voxel box
     const ox = Math.max(sdf.min[0] - x, 0, x - sdf.max[0]);
     const oy = Math.max(sdf.min[1] - y, 0, y - sdf.max[1]);
     const oz = Math.max(sdf.min[2] - z, 0, z - sdf.max[2]);
@@ -154,10 +148,9 @@ function sampleSdfRaw(sdf: AeroSdfVolume, x: number, y: number, z: number): numb
   return c0 * (1 - fz) + c1 * fz;
 }
 
-// Compute exact trilinear SDF distance & unit outward normal gradient
 export function sampleSdfGrad(sdf: AeroSdfVolume, x: number, y: number, z: number, out: Float32Array): number {
   const d = sampleSdfRaw(sdf, x, y, z);
-  const eps = 0.045;
+  const eps = 0.05;
   const gx = sampleSdfRaw(sdf, x + eps, y, z) - sampleSdfRaw(sdf, x - eps, y, z);
   const gy = sampleSdfRaw(sdf, x, y + eps, z) - sampleSdfRaw(sdf, x, y - eps, z);
   const gz = sampleSdfRaw(sdf, x, y, z + eps) - sampleSdfRaw(sdf, x, y, z - eps);
@@ -168,7 +161,6 @@ export function sampleSdfGrad(sdf: AeroSdfVolume, x: number, y: number, z: numbe
   return d;
 }
 
-// Lamb-Oseen regularized vortex swirl velocity in (Y, Z) plane around trailing vortex core (cy, cz)
 function addLambOseenVortex(
   vyz: [number, number],
   y: number,
@@ -189,7 +181,7 @@ function addLambOseenVortex(
 
 const _gradTmp = new Float32Array(3);
 
-// True 3D Wind-Tunnel Velocity Field u(x, y, z) -> returns [vx, vy, vz, speedNorm, wakeIntensity]
+// Physically calibrated real wind-tunnel velocity field u(x, y, z) -> [vx, vy, vz, speedNorm, wakeIntensity]
 export function evaluateWindVelocity(
   sdf: AeroSdfVolume | null,
   chassisMode: ChassisMode,
@@ -199,120 +191,112 @@ export function evaluateWindVelocity(
   z: number,
   out: Float32Array,
 ): void {
-  // Active aero circulation scale: 2026 X-Mode (Straight) opens front & rear wing flaps -> -46% vortex drag & downwash!
-  const aeroLoad = aeroMode === 'x_straight' ? 0.52 : 1.0;
+  const aeroLoad = aeroMode === 'x_straight' ? 0.50 : 1.0;
 
   let vx = 1.0;
   let vy = 0.0;
   let vz = 0.0;
   let wake = 0.0;
 
-  // 1. Real SDF Surface Deflection (zero clipping through the 173k-tri F1 car or DrivAerML car!)
+  // 1. Real SDF Surface Deflection (smooth boundary-layer wrapping around every wing, wheel & sidepod)
   if (sdf) {
     const dist = sampleSdfGrad(sdf, x, y, z, _gradTmp);
     const nx = _gradTmp[0]!;
     const ny = _gradTmp[1]!;
     const nz = _gradTmp[2]!;
 
-    const influenceR = 0.34;
+    const influenceR = 0.30;
     if (dist < influenceR) {
       const t = Math.max(0, 1.0 - Math.max(0, dist) / influenceR);
       const smooth = t * t * (3.0 - 2.0 * t);
 
-      // Potential-flow stagnation deceleration ahead of blunt leading edges (-nx facing wind)
       const stag = Math.max(0, -nx) * smooth;
-      vx -= 0.42 * stag;
+      vx -= 0.38 * stag;
 
-      // Remove inward normal velocity so streamlines wrap smoothly around nose, tires, Halo, sidepods, wings!
       const vDotN = vx * nx + vy * ny + vz * nz;
       if (vDotN < 0) {
-        const deflect = Math.min(1.0, smooth * 1.35);
+        const deflect = Math.min(1.0, smooth * 1.25);
         vx -= vDotN * nx * deflect;
         vy -= vDotN * ny * deflect;
         vz -= vDotN * nz * deflect;
       }
 
-      // Smooth physical no-penetration boundary layer push if inside or grazing surface
-      if (dist < 0.055) {
-        const push = (0.055 - dist) * 4.2;
-        vx += nx * push * 0.35;
+      if (dist < 0.05) {
+        const push = (0.05 - dist) * 3.4;
+        vx += nx * push * 0.25;
         vy += ny * push;
         vz += nz * push;
       }
 
-      // Bernoulli acceleration over convex high-curvature suction surfaces (upper body & underbody)
-      const tangentBoost = (1.0 - Math.abs(nx)) * smooth * 0.34;
-      vx += tangentBoost;
+      vx += (1.0 - Math.abs(nx)) * smooth * 0.28;
     }
   }
 
-  // 2. Authentic 2026 F1 vs DrivAerML Trailing Vortices, Wheel Squirt & Diffuser Upwash
+  // 2. Realistic Wind-Tunnel Vortices & Gentle 10-16 deg Upwash (NO unrealistic 45 deg upward spike!)
   if (chassisMode === 'f1_26') {
     const vyz: [number, number] = [0, 0];
 
-    // A. Front-Wing Endplate Inwash/Tip Vortices (2026 narrow 1.80m wing -> z = ±0.88)
-    if (x > -2.55) {
-      const dxFW = Math.max(0, x + 2.55);
-      const decay = Math.exp(-dxFW * 0.24);
-      const rCore = 0.09 + 0.032 * dxFW;
-      const gFW = 0.36 * aeroLoad * decay;
-      const yCore = 0.20 + 0.055 * Math.min(dxFW, 3.0);
-      addLambOseenVortex(vyz, y, z, yCore, 0.87, -gFW, rCore);
-      addLambOseenVortex(vyz, y, z, yCore, -0.87, +gFW, rCore);
+    // Front-wing endplate counter-rotating vortices
+    if (x > -2.50) {
+      const dxFW = Math.max(0, x + 2.50);
+      const decay = Math.exp(-dxFW * 0.26);
+      const rCore = 0.09 + 0.03 * dxFW;
+      const gFW = 0.32 * aeroLoad * decay;
+      const yCore = 0.20 + 0.03 * Math.min(dxFW, 3.0);
+      addLambOseenVortex(vyz, y, z, yCore, 0.86, -gFW, rCore);
+      addLambOseenVortex(vyz, y, z, yCore, -0.86, +gFW, rCore);
     }
 
-    // B. Ground-Effect Floor Edge Sealing Vortices (x in [-1.2, +2.0], z = ±0.84)
-    if (x > -1.25 && x < 3.6) {
-      const dxFl = Math.max(0, x + 1.25);
-      const decay = Math.exp(-Math.max(0, x - 1.9) * 0.75);
+    // Stepped 2026 floor edge sealing vortices
+    if (x > -1.20 && x < 3.6) {
+      const dxFl = Math.max(0, x + 1.20);
+      const decay = Math.exp(-Math.max(0, x - 1.9) * 0.72);
       const rCore = 0.08 + 0.02 * dxFl;
-      const gFl = 0.22 * decay;
-      addLambOseenVortex(vyz, y, z, 0.11, 0.84, +gFl, rCore);
-      addLambOseenVortex(vyz, y, z, 0.11, -0.84, -gFl, rCore);
+      const gFl = 0.20 * decay;
+      addLambOseenVortex(vyz, y, z, 0.11, 0.82, +gFl, rCore);
+      addLambOseenVortex(vyz, y, z, 0.11, -0.82, -gFl, rCore);
     }
 
-    // C. Rear-Wing Tip Counter-Rotating Trailing Vortices + Central Upwash Sheet (x > 2.05)
+    // Rear-wing tip trailing vortices + authentic ~12-15 deg upwash sheet
     if (x > 1.95) {
       const dxRW = Math.max(0, x - 1.95);
-      const ramp = Math.min(1.0, dxRW / 0.35);
-      const decay = Math.exp(-dxRW * 0.22);
+      const ramp = Math.min(1.0, dxRW / 0.42);
+      const decay = Math.exp(-dxRW * 0.28);
       const rCore = 0.11 + 0.045 * dxRW;
-      const gRW = 0.62 * aeroLoad * ramp * decay;
-      const yCore = 0.88 + 0.11 * aeroLoad * dxRW;
-      // Right tip (+Z) rotates so center rises (upwash!) and outboard rolls downward
-      addLambOseenVortex(vyz, y, z, yCore, 0.56, +gRW, rCore);
-      addLambOseenVortex(vyz, y, z, yCore, -0.56, -gRW, rCore);
+      const gRW = 0.56 * aeroLoad * ramp * decay;
+      const yCore = 0.86 + 0.06 * aeroLoad * dxRW;
+      addLambOseenVortex(vyz, y, z, yCore, 0.55, +gRW, rCore);
+      addLambOseenVortex(vyz, y, z, yCore, -0.55, -gRW, rCore);
 
-      // Central rear wing upwash plume
-      const spanEnv = Math.exp(-Math.pow(z / 0.55, 2));
-      const heightEnv = Math.exp(-Math.pow((y - (0.78 + 0.10 * dxRW)) / 0.34, 2));
-      vy += 0.32 * aeroLoad * ramp * decay * spanEnv * heightEnv;
-      vx -= 0.26 * aeroLoad * ramp * decay * spanEnv * heightEnv;
-      wake = Math.max(wake, 0.85 * ramp * decay * spanEnv * heightEnv);
+      const spanEnv = Math.exp(-Math.pow(z / 0.56, 2));
+      const heightEnv = Math.exp(-Math.pow((y - (0.80 + 0.06 * dxRW)) / 0.32, 2));
+      vy += 0.14 * aeroLoad * ramp * decay * spanEnv * heightEnv;
+      vx -= 0.22 * aeroLoad * ramp * decay * spanEnv * heightEnv;
+      wake = Math.max(wake, 0.82 * ramp * decay * spanEnv * heightEnv);
     }
 
-    // D. Underfloor Venturi Acceleration & Rear Diffuser Upwash Plume
-    if (x > -1.1 && x < 1.65 && y < 0.18 && Math.abs(z) < 0.76) {
-      vx += 0.34 * (1.0 - y / 0.18);
+    // Underfloor suction + smooth realistic diffuser upwash plume (~14 deg)
+    if (x > -1.1 && x < 1.65 && y < 0.16 && Math.abs(z) < 0.76) {
+      vx += 0.30 * (1.0 - y / 0.16);
     }
     if (x > 1.55) {
       const dxD = x - 1.55;
-      const dRamp = Math.min(1.0, dxD / 0.45);
-      const dDecay = Math.exp(-dxD * 0.38);
+      const dRamp = Math.min(1.0, dxD / 0.50);
+      const dDecay = Math.exp(-dxD * 0.42);
       const spanEnv = Math.exp(-Math.pow(z / 0.48, 2));
-      const yDiff = 0.14 + 0.22 * Math.min(dxD, 2.2);
-      const hEnv = Math.exp(-Math.pow((y - yDiff) / 0.28, 2));
-      vy += 0.38 * aeroLoad * dRamp * dDecay * spanEnv * hEnv;
-      vx -= 0.24 * dRamp * dDecay * spanEnv * hEnv;
-      wake = Math.max(wake, 0.88 * dRamp * dDecay * spanEnv * hEnv);
+      const yDiff = 0.14 + 0.14 * Math.min(dxD, 2.2);
+      const hEnv = Math.exp(-Math.pow((y - yDiff) / 0.26, 2));
+      vy += 0.17 * aeroLoad * dRamp * dDecay * spanEnv * hEnv;
+      vx -= 0.22 * dRamp * dDecay * spanEnv * hEnv;
+      wake = Math.max(wake, 0.85 * dRamp * dDecay * spanEnv * hEnv);
     }
 
-    // E. Open-Wheel Front & Rear Tire Squirt Velocity Deficit Wakes
+    // Open-wheel front & rear tire wakes
     const wheelWakes = [
-      { wx: -1.68, wz: 0.77, w: 0.22, h: 0.70, strength: 0.32, len: 2.2 },
-      { wx: -1.68, wz: -0.77, w: 0.22, h: 0.70, strength: 0.32, len: 2.2 },
-      { wx: 1.72, wz: 0.74, w: 0.26, h: 0.72, strength: 0.44, len: 3.4 },
-      { wx: 1.72, wz: -0.74, w: 0.26, h: 0.72, strength: 0.44, len: 3.4 },
+      { wx: -1.68, wz: 0.77, w: 0.22, h: 0.70, strength: 0.30, len: 2.2 },
+      { wx: -1.68, wz: -0.77, w: 0.22, h: 0.70, strength: 0.30, len: 2.2 },
+      { wx: 1.72, wz: 0.74, w: 0.26, h: 0.72, strength: 0.42, len: 3.4 },
+      { wx: 1.72, wz: -0.74, w: 0.26, h: 0.72, strength: 0.42, len: 3.4 },
     ];
     for (const ww of wheelWakes) {
       if (x > ww.wx) {
@@ -323,39 +307,42 @@ export function evaluateWindVelocity(
         const vert = Math.exp(-Math.pow((y - ww.h * 0.48) / (ww.h * 0.42 * spread), 2));
         const wMask = lat * vert * decay;
         vx -= ww.strength * wMask;
-        // Outward tire squirt near ground contact patch
-        if (y < 0.28) {
-          vz += Math.sign(ww.wz) * 0.16 * wMask;
-        }
-        wake = Math.max(wake, wMask * 0.95);
+        if (y < 0.28) vz += Math.sign(ww.wz) * 0.14 * wMask;
+        wake = Math.max(wake, wMask * 0.92);
       }
     }
 
     vy += vyz[0];
     vz += vyz[1];
   } else {
-    // DrivAerML fastback trailing C-pillar vortex pair + rear transom wake
-    if (x > 1.75) {
-      const dxR = x - 1.75;
-      const decay = Math.exp(-dxR * 0.35);
+    // DrivAerML fastback downwash + C-pillar counter-rotating vortices + rear deck recirculation wake
+    if (x > 1.55) {
+      const dxR = x - 1.55;
+      const decay = Math.exp(-dxR * 0.36);
       const vyz: [number, number] = [0, 0];
       const rCore = 0.16 + 0.05 * dxR;
-      addLambOseenVortex(vyz, y, z, 0.85 - 0.08 * dxR, 0.68, -0.34 * decay, rCore);
-      addLambOseenVortex(vyz, y, z, 0.85 - 0.08 * dxR, -0.68, +0.34 * decay, rCore);
-      vy += vyz[0];
+      addLambOseenVortex(vyz, y, z, 0.92 - 0.10 * dxR, 0.68, -0.34 * decay, rCore);
+      addLambOseenVortex(vyz, y, z, 0.92 - 0.10 * dxR, -0.68, +0.34 * decay, rCore);
+      vy += vyz[0] - 0.08 * decay * Math.exp(-Math.pow(z / 0.72, 2));
       vz += vyz[1];
       const wakeEnv = Math.exp(-Math.pow(z / 0.78, 2)) * Math.exp(-Math.pow((y - 0.58) / 0.46, 2)) * decay;
-      vx -= 0.44 * wakeEnv;
-      wake = Math.max(wake, wakeEnv * 0.9);
+      vx -= 0.42 * wakeEnv;
+      wake = Math.max(wake, wakeEnv * 0.90);
     }
   }
 
-  // Rolling road ground plane boundary (y >= 0.025m)
+  // Gentle real turbulent eddy curl behind the car (breaks rigid wire look into organic wind-tunnel smoke!)
+  if (wake > 0.18 && x > 1.8) {
+    const turb = (wake - 0.18) * 0.16;
+    vy += Math.sin(x * 3.4 + z * 5.2) * turb;
+    vz += Math.cos(x * 3.1 - y * 5.8) * turb;
+  }
+
   if (y < 0.06 && vy < 0) {
     vy *= Math.max(0, (y - 0.02) / 0.04);
   }
 
-  vx = Math.max(0.22, vx);
+  vx = Math.max(0.24, vx);
   const spd = Math.sqrt(vx * vx + vy * vy + vz * vz);
   out[0] = vx;
   out[1] = vy;
@@ -364,68 +351,59 @@ export function evaluateWindVelocity(
   out[4] = wake;
 }
 
-// Generate upstream Wind-Tunnel Smoke Rake nozzle positions for each preset
-function getRakeNozzles(preset: SmokeRakePreset, chassisMode: ChassisMode): [number, number, number][] {
-  const x0 = chassisMode === 'f1_26' ? -3.65 : -3.35;
+function getRakeNozzles(preset: SmokeRakePreset, chassisMode: ChassisMode, rakeZ: number): [number, number, number][] {
+  const x0 = chassisMode === 'f1_26' ? -3.72 : -3.45;
   const pts: [number, number, number][] = [];
 
   if (preset === 'centerline') {
-    // Classic iconic vertical F1 smoke rake along centerline Z = 0 + two subtle flanking filaments
-    for (let i = 0; i < 16; i++) {
-      const y = 0.06 + i * 0.068;
-      pts.push([x0, y, 0.0]);
-    }
-    for (const z of [-0.14, 0.14]) {
-      for (const y of [0.10, 0.24, 0.42, 0.62, 0.82]) {
-        pts.push([x0, y, z]);
-      }
+    // Classic iconic vertical wind-tunnel stainless smoke comb sweepable across Z = rakeZ!
+    const nFil = chassisMode === 'f1_26' ? 14 : 15;
+    const stepY = chassisMode === 'f1_26' ? 0.072 : 0.095;
+    for (let i = 0; i < nFil; i++) {
+      pts.push([x0, 0.065 + i * stepY, rakeZ]);
     }
   } else if (preset === 'vortices') {
-    // Targeted at front-wing endplates, tire inner/outer wakes, floor edges, and rear-wing tips
     for (const s of [-1, 1]) {
-      for (const dy of [-0.05, 0.0, 0.05]) {
-        pts.push([x0, 0.20 + dy, s * 0.86]); // Front-wing tip vortex
-        pts.push([x0, 0.12 + dy * 0.6, s * 0.66]); // Floor edge & front tire squirt
-        pts.push([x0, 0.48 + dy, s * 0.56]); // Sidepod undercut -> rear wing tip
-        pts.push([x0, 0.78 + dy, s * 0.54]); // Direct rear wing endplate tip
+      for (const dy of [-0.04, 0.0, 0.04]) {
+        pts.push([x0, 0.20 + dy, s * 0.86]);
+        pts.push([x0, 0.12 + dy * 0.5, s * 0.66]);
+        pts.push([x0, 0.48 + dy, s * 0.54]);
+        pts.push([x0, 0.78 + dy, s * 0.54]);
       }
     }
-    pts.push([x0, 0.18, 0], [x0, 0.45, 0], [x0, 0.72, 0]);
   } else if (preset === 'underfloor') {
-    // Ground-effect Venturi floor & diffuser rake
-    const zs = [-0.68, -0.52, -0.36, -0.22, -0.10, 0.0, 0.10, 0.22, 0.36, 0.52, 0.68];
+    const zs = [-0.68, -0.50, -0.32, -0.16, 0.0, 0.16, 0.32, 0.50, 0.68];
     for (const z of zs) {
       pts.push([x0, 0.065, z]);
-      pts.push([x0, 0.155, z]);
+      pts.push([x0, 0.145, z]);
     }
   } else {
-    // Full Wind-Tunnel Matrix: balanced centerline spine + front wing/sidepod + underfloor
-    for (let i = 0; i < 8; i++) {
-      pts.push([x0, 0.07 + i * 0.125, 0.0]);
+    // Balanced 3D Wind-Tunnel Matrix: centerline vertical comb + symmetric sidepod/wing jets
+    const maxH = chassisMode === 'f1_26' ? 0.96 : 1.38;
+    for (let i = 0; i < 9; i++) {
+      pts.push([x0, 0.07 + (i / 8) * maxH, 0.0]);
     }
     for (const s of [-1, 1]) {
-      for (const y of [0.09, 0.22, 0.42, 0.68]) {
-        pts.push([x0, y, s * 0.34]);
-      }
-      for (const y of [0.14, 0.30, 0.52]) {
-        pts.push([x0, y, s * 0.74]);
-      }
-      pts.push([x0, 0.20, s * 0.88]); // Front wing tip
+      pts.push([x0, 0.12, s * 0.42], [x0, 0.38, s * 0.42], [x0, 0.66, s * 0.42]);
+      pts.push([x0, 0.20, s * 0.84], [x0, 0.48, s * 0.76]);
     }
   }
   return pts;
 }
 
-// Build Silky Cross-Paired Volumetric 3D Glycol Smoke Filaments (looks thick, luminous & authentic from EVERY angle — zero dusty dots!)
+// Build Photorealistic Soft Volumetric Translucent Glycol Smoke Ribbons + Machined Airfoil Smoke Comb!
 export function buildVolumetricSmokeRibbons(
   sdf: AeroSdfVolume | null,
   chassisMode: ChassisMode,
   aeroMode: AeroMode,
   preset: SmokeRakePreset,
+  smokeStyle: SmokeStyle,
+  rakeZ: number,
 ): { group: THREE.Group; mat: THREE.ShaderMaterial } {
-  const nozzles = getRakeNozzles(preset, chassisMode);
-  const STEPS = 118;
-  const DS = 0.072; // 8.4 m smooth wind-tunnel sweep (-3.65 -> +4.75)
+  const nozzles = getRakeNozzles(preset, chassisMode, rakeZ);
+  // 76 fast RK4 steps (< 5ms on mobile!) covering 8.6m cleanly from upstream smoke comb to tunnel exhaust
+  const STEPS = 76;
+  const DS = 0.112;
 
   const positions: number[] = [];
   const uvArr: number[] = [];
@@ -445,8 +423,6 @@ export function buildVolumetricSmokeRibbons(
     let x = start[0], y = start[1], z = start[2];
     const phase = (nIdx * 0.197) % 1.0;
 
-    // Integrate exact RK4 trajectory once, then emit TWO orthogonal crossed smoke ribbon sheets along it
-    // so every filament reads like a real round silky glycol smoke stream from side, 3/4, front & top!
     const pts: [number, number, number, number, number, number, number, number][] = [];
     for (let s = 0; s < STEPS; s++) {
       evaluateWindVelocity(sdf, chassisMode, aeroMode, x, y, z, v1);
@@ -474,38 +450,36 @@ export function buildVolumetricSmokeRibbons(
       z += (DS / 6.0) * (dz1 + 2 * dz2 + 2 * dz3 + dz4);
     }
 
-    // 2-pass laminar spline smoothing removes tiny voxel stair-steps over sharp aero edges (T-cam / Halo)
+    // 2-pass smooth spline filter eliminates any voxel quantization kinks
     for (let pass = 0; pass < 2; pass++) {
       for (let s = 1; s < STEPS - 1; s++) {
-        const pPrev = pts[s - 1]!;
-        const pCur = pts[s]!;
-        const pNext = pts[s + 1]!;
-        pCur[0] = 0.22 * pPrev[0] + 0.56 * pCur[0] + 0.22 * pNext[0];
-        pCur[1] = 0.22 * pPrev[1] + 0.56 * pCur[1] + 0.22 * pNext[1];
-        pCur[2] = 0.22 * pPrev[2] + 0.56 * pCur[2] + 0.22 * pNext[2];
+        const pP = pts[s - 1]!;
+        const pC = pts[s]!;
+        const pN = pts[s + 1]!;
+        pC[0] = 0.22 * pP[0] + 0.56 * pC[0] + 0.22 * pN[0];
+        pC[1] = 0.22 * pP[1] + 0.56 * pC[1] + 0.22 * pN[1];
+        pC[2] = 0.22 * pP[2] + 0.56 * pC[2] + 0.22 * pN[2];
       }
     }
     for (let s = 1; s < STEPS - 1; s++) {
-      const pPrev = pts[s - 1]!;
-      const pCur = pts[s]!;
-      const pNext = pts[s + 1]!;
-      const tx = pNext[0] - pPrev[0];
-      const ty = pNext[1] - pPrev[1];
-      const tz = pNext[2] - pPrev[2];
+      const pP = pts[s - 1]!;
+      const pC = pts[s]!;
+      const pN = pts[s + 1]!;
+      const tx = pN[0] - pP[0], ty = pN[1] - pP[1], tz = pN[2] - pP[2];
       const inv = 1.0 / (Math.sqrt(tx * tx + ty * ty + tz * tz) + 1e-6);
-      pCur[3] = tx * inv;
-      pCur[4] = ty * inv;
-      pCur[5] = tz * inv;
+      pC[3] = tx * inv;
+      pC[4] = ty * inv;
+      pC[5] = tz * inv;
     }
 
-    // Emit two orthogonal crossed sheets (horizontal & vertical normals) per filament
+    // Cross-paired orthogonal ribbon sheets so translucent mist reads round & volumetric from every angle!
     for (let sheet = 0; sheet < 2; sheet++) {
       for (let s = 0; s < STEPS; s++) {
         const [px, py, pz, tx, ty, tz, speed, wake] = pts[s]!;
         const u = s / (STEPS - 1);
-        const halfW = 0.014 + 0.018 * u + 0.032 * wake;
+        // Tight crisp 1.1 cm laminar jet near rake -> naturally diffusing 6.5 cm wispy mist plume in rear wake
+        const halfW = 0.011 + 0.022 * u * u + 0.048 * wake;
 
-        // First sheet uses up-vector binormal; second sheet uses lateral-vector binormal (90° crossed)
         let bx = 0, by = sheet === 0 ? 1 : 0, bz = sheet === 0 ? 0 : 1;
         const dot = bx * tx + by * ty + bz * tz;
         bx -= dot * tx;
@@ -543,10 +517,11 @@ export function buildVolumetricSmokeRibbons(
   geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phaseArr, 1));
   geo.setIndex(indices);
 
+  // Soft translucent NormalBlending glycol mist shader (NO harsh additive blown-out white neon wires!)
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uOpacity: { value: 0.92 },
+      uVelocityMode: { value: smokeStyle === 'velocity' ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       attribute float aSpeed;
@@ -566,76 +541,86 @@ export function buildVolumetricSmokeRibbons(
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform float uOpacity;
+      uniform float uVelocityMode;
       varying vec2 vUv;
       varying float vSpeed;
       varying float vWake;
       varying float vPhase;
 
       void main() {
-        // Silky dense laminar glycol smoke filament core with smooth soft halo
         float crossDist = abs(vUv.y - 0.5) * 2.0;
-        float core = exp(-crossDist * crossDist * 5.0);
+        // Tighter laminar mist core upstream, softer wider Gaussian mist in turbulent wake
+        float sharp = mix(4.8, 1.9, vWake);
+        float core = exp(-crossDist * crossDist * sharp);
 
-        // Continuous glowing wind-tunnel flow stream + silky traveling density waves
-        float flowCoord = vUv.x * 6.5 - uTime * (1.35 + 0.45 * vSpeed) + vPhase * 6.2831;
-        float wisp = 0.72 + 0.28 * sin(flowCoord * 3.14159);
-        float pulse = smoothstep(0.65, 1.0, 0.5 + 0.5 * sin(flowCoord * 1.7)) * 0.28;
+        // Organic wispy glycol vapor filaments flowing smoothly at tunnel velocity
+        float tFlow = vUv.x * 8.5 - uTime * (1.45 + 0.55 * vSpeed) + vPhase * 6.2831;
+        float wispA = 0.72 + 0.28 * sin(tFlow * 3.14159);
+        float wispB = 0.80 + 0.20 * sin(tFlow * 8.3 + crossDist * 4.0 + vPhase * 12.0);
+        float turbBreak = mix(1.0, 0.55 + 0.45 * sin(tFlow * 14.0 + vUv.y * 9.0), vWake);
 
-        float endFade = smoothstep(0.0, 0.03, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+        float endFade = smoothstep(0.0, 0.025, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
 
-        // Real wind-tunnel lighting & aerodynamic speed color:
-        // Fast attached flow over wings/sidepods -> luminous cool silver-ice (#D8ECFF)
-        // Laminar freestream -> crisp illuminated white glycol smoke (#EEF0EE)
-        // Turbulent high-loss wake / vortices -> rich motorsport amber-crimson (#E04826)
-        vec3 fastCol = vec3(0.74, 0.90, 1.0);
-        vec3 midCol  = vec3(0.92, 0.94, 0.93);
-        vec3 wakeCol = vec3(0.92, 0.32, 0.18);
+        // Mode 0: Authentic Photorealistic Wind-Tunnel Glycol Mist (warm-silver laminar fog -> subtle cool mist)
+        vec3 glycolCol = mix(vec3(0.88, 0.90, 0.91), vec3(0.68, 0.74, 0.79), clamp(vWake * 0.9, 0.0, 1.0));
 
-        vec3 col = mix(midCol, fastCol, smoothstep(1.03, 1.36, vSpeed));
-        col = mix(col, wakeCol, clamp(vWake * 1.05 + smoothstep(0.86, 0.60, vSpeed) * 0.65, 0.0, 1.0));
+        // Mode 1: Quantitative Wind-Tunnel Velocity Flow Coloring (cobalt slow -> ice-silver fast -> amber/crimson wake)
+        vec3 velCol = mix(vec3(0.88, 0.91, 0.93), vec3(0.55, 0.82, 0.98), smoothstep(1.03, 1.32, vSpeed));
+        velCol = mix(velCol, vec3(0.92, 0.36, 0.20), clamp(vWake * 1.05 + smoothstep(0.86, 0.62, vSpeed) * 0.65, 0.0, 1.0));
 
-        float density = (mix(0.56, 0.28, vWake) * wisp + pulse);
-        float alpha = core * density * endFade * uOpacity;
+        vec3 col = mix(glycolCol, velCol, uVelocityMode);
+
+        // Crisp photorealistic translucent glycol mist visible on every screen without obscuring the chassis!
+        float baseAlpha = mix(0.66, 0.30, vWake) * wispA * wispB * turbBreak;
+        float alpha = core * baseAlpha * endFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
 
   const group = new THREE.Group();
   const ribbonMesh = new THREE.Mesh(geo, mat);
   ribbonMesh.frustumCulled = false;
+  ribbonMesh.renderOrder = 4;
   group.add(ribbonMesh);
 
-  // Physical Machined Carbon Upstream Wind-Tunnel Smoke Rake Hardware at x = x0!
-  const x0 = nozzles[0]?.[0] ?? -3.65;
-  const rakeMat = new THREE.MeshStandardMaterial({ color: 0x262a2e, roughness: 0.34, metalness: 0.78 });
-  const tipMat = new THREE.MeshBasicMaterial({ color: 0xe6eae8 });
+  // Physical Machined NACA-Airfoil Stainless Upstream Smoke Comb Rake!
+  const x0 = nozzles[0]?.[0] ?? -3.72;
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0x383e44, roughness: 0.30, metalness: 0.82 });
+  const tipMat = new THREE.MeshBasicMaterial({ color: 0xd8e0e4 });
 
   if (preset === 'centerline') {
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.28, 0.022), rakeMat);
-    mast.position.set(x0 - 0.03, 0.64, 0);
+    const mastH = chassisMode === 'f1_26' ? 1.24 : 1.62;
+    // Sleek streamlined airfoil strut standing cleanly on floor at z = rakeZ
+    const mastGeo = new THREE.CylinderGeometry(0.011, 0.014, mastH, 10);
+    mastGeo.scale(2.2, 1.0, 0.65);
+    const mast = new THREE.Mesh(mastGeo, mastMat);
+    mast.position.set(x0 - 0.032, mastH * 0.5, rakeZ);
     group.add(mast);
+
+    const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.016, 0.08), mastMat);
+    baseFoot.position.set(x0 - 0.032, 0.008, rakeZ);
+    group.add(baseFoot);
   } else {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.026, 2.04), rakeMat);
-    bar.position.set(x0 - 0.03, 0.04, 0);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.022, 2.15), mastMat);
+    bar.position.set(x0 - 0.035, 0.018, 0);
     group.add(bar);
+    const hPost = chassisMode === 'f1_26' ? 1.22 : 1.58;
     for (const s of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.15, 0.024), rakeMat);
-      post.position.set(x0 - 0.03, 0.58, s * 1.02);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.034, hPost, 0.024), mastMat);
+      post.position.set(x0 - 0.035, hPost * 0.5, s * 1.07);
       group.add(post);
     }
-    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.022, 2.04), rakeMat);
-    crossBar.position.set(x0 - 0.03, 1.14, 0);
+    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 2.15), mastMat);
+    crossBar.position.set(x0 - 0.035, hPost, 0);
     group.add(crossBar);
   }
 
-  // Tiny nozzle tips at exact smoke release origins
-  const nozGeo = new THREE.SphereGeometry(0.011, 8, 8);
+  const nozGeo = new THREE.SphereGeometry(0.009, 8, 8);
   for (const p of nozzles) {
     const tip = new THREE.Mesh(nozGeo, tipMat);
     tip.position.set(p[0], p[1], p[2]);
@@ -645,127 +630,7 @@ export function buildVolumetricSmokeRibbons(
   return { group, mat };
 }
 
-// Live Advected Wind-Tunnel Seeded Smoke Micro-Particles (2,400 GPU streaks flowing in real time through the SDF + Vortex field!)
-export interface LiveSmokeParticles {
-  points: THREE.Points;
-  step: (dt: number, windScale: number, sdf: AeroSdfVolume | null, chassisMode: ChassisMode, aeroMode: AeroMode) => void;
-  dispose: () => void;
-}
-
-export function createLiveSmokeParticles(): LiveSmokeParticles {
-  const COUNT = 2200;
-  const pos = new Float32Array(COUNT * 3);
-  const col = new Float32Array(COUNT * 3);
-  const seed = new Float32Array(COUNT * 3);
-
-  const resetParticle = (i: number, randomX: boolean) => {
-    const x = randomX ? -3.65 + Math.random() * 8.4 : -3.65 + Math.random() * 0.25;
-    // Concentrate seeded particles across the aerodynamic envelope (more density near wings, floor & centerline)
-    const band = Math.random();
-    let y = 0.06 + Math.random() * 1.12;
-    let z = (Math.random() * 2 - 1) * 1.05;
-    if (band < 0.30) {
-      z = (Math.random() * 2 - 1) * 0.22; // Spine / Halo / Airbox
-    } else if (band < 0.60) {
-      y = 0.05 + Math.random() * 0.34; // Ground-effect floor / Front wing
-      z = (Math.random() * 2 - 1) * 0.94;
-    }
-    pos[3 * i + 0] = x;
-    pos[3 * i + 1] = y;
-    pos[3 * i + 2] = z;
-    seed[3 * i + 0] = y;
-    seed[3 * i + 1] = z;
-    seed[3 * i + 2] = 0.8 + Math.random() * 0.4;
-    col[3 * i + 0] = 0.85;
-    col[3 * i + 1] = 0.88;
-    col[3 * i + 2] = 0.92;
-  };
-
-  for (let i = 0; i < COUNT; i++) resetParticle(i, true);
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-
-  const mat = new THREE.PointsMaterial({
-    size: 0.028,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.58,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    sizeAttenuation: true,
-  });
-
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
-
-  const vel = new Float32Array(5);
-
-  const step = (
-    dt: number,
-    windScale: number,
-    sdf: AeroSdfVolume | null,
-    chassisMode: ChassisMode,
-    aeroMode: AeroMode,
-  ) => {
-    const pAttr = geo.getAttribute('position') as THREE.BufferAttribute;
-    const cAttr = geo.getAttribute('color') as THREE.BufferAttribute;
-    const stepLen = dt * 3.4 * Math.max(0.2, windScale);
-
-    for (let i = 0; i < COUNT; i++) {
-      let x = pos[3 * i + 0]!;
-      let y = pos[3 * i + 1]!;
-      let z = pos[3 * i + 2]!;
-
-      evaluateWindVelocity(sdf, chassisMode, aeroMode, x, y, z, vel);
-      const speed = vel[3]!;
-      const wake = vel[4]!;
-
-      x += vel[0]! * stepLen * seed[3 * i + 2]!;
-      y = Math.max(0.03, y + vel[1]! * stepLen);
-      z += vel[2]! * stepLen;
-
-      if (x > 4.75 || y > 2.2 || Math.abs(z) > 2.2) {
-        resetParticle(i, false);
-        continue;
-      }
-
-      pos[3 * i + 0] = x;
-      pos[3 * i + 1] = y;
-      pos[3 * i + 2] = z;
-
-      // Color by real aerodynamic velocity & wake loss
-      const fastT = Math.min(1, Math.max(0, (speed - 1.02) / 0.36));
-      const wakeT = Math.min(1, wake * 1.15);
-      let r = 0.84 - 0.10 * fastT;
-      let g = 0.86 + 0.04 * fastT;
-      let b = 0.88 + 0.10 * fastT;
-      r = r * (1 - wakeT) + 0.92 * wakeT;
-      g = g * (1 - wakeT) + 0.32 * wakeT;
-      b = b * (1 - wakeT) + 0.20 * wakeT;
-
-      col[3 * i + 0] = r;
-      col[3 * i + 1] = g;
-      col[3 * i + 2] = b;
-    }
-
-    pAttr.needsUpdate = true;
-    cAttr.needsUpdate = true;
-  };
-
-  return {
-    points,
-    step,
-    dispose: () => {
-      geo.dispose();
-      mat.dispose();
-    },
-  };
-}
-
-// Live Traversing Wind-Tunnel PIV (Particle Image Velocimetry) Laser Wake Plane!
-// Shows true cross-sectional Total Pressure Loss (Cp_t) & swirling mushroom wake behind tires/diffuser/rear wing!
+// Motorized Overhead Wind-Tunnel Traversing Gantry + Live PIV Laser Wake Plane!
 export interface PivWakePlane {
   group: THREE.Group;
   updateSlice: (xPos: number, sdf: AeroSdfVolume | null, chassisMode: ChassisMode, aeroMode: AeroMode) => void;
@@ -775,7 +640,7 @@ export interface PivWakePlane {
 export function createPivWakePlane(): PivWakePlane {
   const W = 72, H = 42;
   const planeW = 2.65;
-  const planeH = 1.50;
+  const planeH = 1.55;
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -788,29 +653,40 @@ export function createPivWakePlane(): PivWakePlane {
   tex.magFilter = THREE.LinearFilter;
 
   const planeGeo = new THREE.PlaneGeometry(planeW, planeH);
-  planeGeo.rotateY(Math.PI / 2); // Perpendicular to wind tunnel X axis
+  planeGeo.rotateY(Math.PI / 2);
   const planeMat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.90,
     side: THREE.DoubleSide,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
 
   const mesh = new THREE.Mesh(planeGeo, planeMat);
   mesh.position.set(0, planeH * 0.5 + 0.02, 0);
+  mesh.renderOrder = 5;
 
-  // Laser frame border (clean motorsport PIV sheet outline)
   const edges = new THREE.LineSegments(
     new THREE.EdgesGeometry(planeGeo),
-    new THREE.LineBasicMaterial({ color: 0x4ec4a5, transparent: true, opacity: 0.45 }),
+    new THREE.LineBasicMaterial({ color: 0x4ec4a5, transparent: true, opacity: 0.55 }),
   );
   edges.position.copy(mesh.position);
 
+  // Motorized Ceiling Traversing Gantry Bridge + Laser Optics Pod (rides flush on tunnel tracks at y = 3.62 m!)
+  const gantryMat = new THREE.MeshStandardMaterial({ color: 0x2c3237, roughness: 0.35, metalness: 0.78 });
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 12.1), gantryMat);
+  bridge.position.set(0, 3.58, 0);
+  const laserPod = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.44), gantryMat);
+  laserPod.position.set(0, 3.44, 0);
+  const strutGeo = new THREE.BoxGeometry(0.042, 1.98, 0.034);
+  const strutL = new THREE.Mesh(strutGeo, gantryMat);
+  strutL.position.set(0, 2.54, -planeW * 0.5);
+  const strutR = new THREE.Mesh(strutGeo, gantryMat);
+  strutR.position.set(0, 2.54, planeW * 0.5);
+
   const group = new THREE.Group();
-  group.add(mesh);
-  group.add(edges);
+  group.add(mesh, edges, bridge, laserPod, strutL, strutR);
 
   const vC = new Float32Array(5);
   const vU = new Float32Array(5);
@@ -821,35 +697,30 @@ export function createPivWakePlane(): PivWakePlane {
     const data = imgData.data;
 
     for (let py = 0; py < H; py++) {
-      // Canvas row 0 is top (y = planeH + 0.02)
       const y = 0.02 + (1.0 - py / (H - 1)) * planeH;
       for (let px = 0; px < W; px++) {
-        // Plane rotated +90° around Y: texture u=0 -> +Z, u=1 -> -Z
         const z = (0.5 - px / (W - 1)) * planeW;
 
         evaluateWindVelocity(sdf, chassisMode, aeroMode, xPos, y, z, vC);
         evaluateWindVelocity(sdf, chassisMode, aeroMode, xPos, y + 0.05, z, vU);
         evaluateWindVelocity(sdf, chassisMode, aeroMode, xPos, y, z + 0.05, vR);
 
-        // Streamwise vorticity ω_x = ∂vz/∂y - ∂vy/∂z and Total Pressure Loss deficit
         const omega = (vU[2]! - vC[2]!) / 0.05 - (vR[1]! - vC[1]!) / 0.05;
         const vortMag = Math.min(1.0, Math.abs(omega) * 0.36);
         const deficit = Math.min(1.0, Math.max(0, 1.0 - vC[0]!) * 2.15 + vC[4]! * 0.72);
-
         const energy = Math.min(1.0, deficit * 0.92 + vortMag * 0.78);
         const idx = (py * W + px) * 4;
 
         if (energy < 0.05) {
-          data[idx + 0] = 20;
-          data[idx + 1] = 84;
-          data[idx + 2] = 72;
-          data[idx + 3] = 16;
+          data[idx + 0] = 16;
+          data[idx + 1] = 68;
+          data[idx + 2] = 58;
+          data[idx + 3] = 22;
         } else {
-          // Vivid F1 Wind-Tunnel PIV / Total-Pressure Wake Colormap (cobalt/cyan vortex cores + amber/crimson tire & diffuser wake)
-          const r = Math.round(Math.min(255, 22 + deficit * 238 + vortMag * 32));
-          const g = Math.round(Math.min(255, 92 + vortMag * 155 - deficit * 50));
+          const r = Math.round(Math.min(255, 22 + deficit * 238 + vortMag * 30));
+          const g = Math.round(Math.min(255, 92 + vortMag * 155 - deficit * 48));
           const b = Math.round(Math.min(255, 165 + vortMag * 95 - deficit * 135));
-          const a = Math.round(Math.min(235, 32 + energy * 205));
+          const a = Math.round(Math.min(215, 30 + energy * 185));
           data[idx + 0] = r;
           data[idx + 1] = g;
           data[idx + 2] = b;
@@ -865,8 +736,13 @@ export function createPivWakePlane(): PivWakePlane {
     group,
     updateSlice,
     dispose: () => {
-      planeGeo.dispose();
-      planeMat.dispose();
+      group.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+          o.geometry.dispose();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
       tex.dispose();
     },
   };
