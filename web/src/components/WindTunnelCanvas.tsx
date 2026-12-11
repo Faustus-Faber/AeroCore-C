@@ -42,11 +42,11 @@ interface WindTunnelCanvasProps {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  aero_34:   { pos: [2.35,  1.86, 7.75], target: [-0.85, 0.68, 0.0] },
-  side:      { pos: [-0.85, 1.16, 10.80], target: [-0.85, 0.68, 0.0] },
-  rear_wake: { pos: [5.45,  1.62, 3.65], target: [-0.35, 0.58, 0.0] },
-  underbody: { pos: [-3.95, 0.48, 3.35], target: [-0.25, 0.26, 0.0] },
-  top_plan:  { pos: [-0.65, 11.40, 0.65], target: [-0.65, 0.25, 0.0] },
+  aero_34:   { pos: [2.85,  1.94, 8.95], target: [-1.25, 0.92, 0.0] },
+  side:      { pos: [-1.15, 1.32, 12.20], target: [-1.15, 0.92, 0.0] },
+  rear_wake: { pos: [5.55,  1.76, 3.85], target: [-0.75, 0.82, 0.0] },
+  underbody: { pos: [-3.85, 0.50, 3.45], target: [-0.25, 0.28, 0.0] },
+  top_plan:  { pos: [-1.05, 12.40, 0.65], target: [-1.05, 0.25, 0.0] },
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -62,10 +62,10 @@ function getScaledPresetPose(preset: CameraPreset, width: number, height: number
   // Center cleanly on the full car + upstream fan on narrow portrait phones so neither nose nor rear wing crops!
   if (aspect < 0.85) {
     if (preset === 'aero_34') {
-      target.set(-0.45, 0.62, 0.0);
-      pos.set(1.95, 1.78, 7.85);
+      target.set(-0.65, 0.78, 0.0);
+      pos.set(2.35, 1.88, 8.85);
     }
-    const scale = 1.0 + (0.85 - Math.max(0.42, aspect)) * 1.45;
+    const scale = 1.0 + (0.85 - Math.max(0.42, aspect)) * 1.48;
     pos.sub(target).multiplyScalar(scale).add(target);
   }
   return { pos, target };
@@ -148,8 +148,8 @@ function buildRealWindTunnelChamber(): {
   const group = new THREE.Group();
   const ceilingGroup = new THREE.Group();
 
-  // 1. Moving Brushed-Steel Rolling-Road Floor & Flush Track Rails
-  const floorGeo = new THREE.PlaneGeometry(24, 14);
+  // 1. Moving Brushed-Steel Rolling-Road Floor & Cool-White Overhead LED Pool Reflection
+  const floorGeo = new THREE.PlaneGeometry(28, 16);
   floorGeo.rotateX(-Math.PI / 2);
 
   const beltMat = new THREE.ShaderMaterial({
@@ -171,12 +171,12 @@ function buildRealWindTunnelChamber(): {
       varying vec3 vWorld;
 
       void main() {
-        float dist = length(vWorld.xz * vec2(0.11, 0.20));
-        float radialFade = 1.0 - smoothstep(0.45, 1.15, dist);
+        float dist = length((vWorld.xz - vec2(-0.8, 0.0)) * vec2(0.085, 0.16));
+        float radialFade = 1.0 - smoothstep(0.55, 1.25, dist);
 
-        // Rolling-road steel belt geometry: X in [-3.40, +4.80], Z in [-1.38, +1.38]
-        float inBeltX = step(-3.40, vWorld.x) * step(vWorld.x, 4.80);
-        float inBeltZ = step(abs(vWorld.z), 1.38);
+        // Rolling-road steel belt geometry: X in [-5.80, +5.20], Z in [-1.52, +1.52]
+        float inBeltX = step(-5.80, vWorld.x) * step(vWorld.x, 5.20);
+        float inBeltZ = step(abs(vWorld.z), 1.52);
         float inBelt = inBeltX * inBeltZ;
 
         // Moving brushed steel belt texture & speed-matched longitudinal laser ticks
@@ -186,30 +186,30 @@ function buildRealWindTunnelChamber(): {
         float deckGridX = smoothstep(0.985, 1.0, fract(vWorld.x * 1.0));
         float deckGridZ = smoothstep(0.985, 1.0, fract(vWorld.z * 1.0));
 
-        // Boundary-layer suction slot directly upstream of moving steel belt (X in [-3.56, -3.40])
-        float suctionSlot = step(-3.56, vWorld.x) * step(vWorld.x, -3.40) * inBeltZ;
+        // Boundary-layer suction slot directly downstream of the giant fan exit (X in [-5.96, -5.80])
+        float suctionSlot = step(-5.96, vWorld.x) * step(vWorld.x, -5.80) * inBeltZ;
         float slotLouvers = step(0.45, fract(vWorld.x * 28.0));
 
-        // Flush stainless steel guide rails along rolling belt perimeter + crimson laser centerline
-        float railLine = smoothstep(0.026, 0.0, abs(abs(vWorld.z) - 1.38)) * inBeltX;
-        float centerLine = smoothstep(0.012, 0.0, abs(vWorld.z)) * inBelt;
+        // Flush stainless steel guide rails along rolling belt perimeter + subtle centerline
+        float railLine = smoothstep(0.026, 0.0, abs(abs(vWorld.z) - 1.52)) * inBeltX;
+        float centerLine = smoothstep(0.011, 0.0, abs(vWorld.z)) * inBelt;
 
-        // Soft car contact shadow directly under vehicle footprint
+        // Soft grounded car contact shadow directly under vehicle footprint
         float foot = length(vWorld.xz * vec2(0.38, 0.94));
-        float contactShadow = mix(0.20, 1.0, smoothstep(0.42, 1.18, foot));
+        float contactShadow = mix(0.18, 1.0, smoothstep(0.42, 1.18, foot));
 
-        // Subtle overhead wind-tunnel ceiling light pool reflection on brushed steel belt
-        float studioPool = exp(-vWorld.z * vWorld.z * 0.45 - vWorld.x * vWorld.x * 0.06) * 0.068;
+        // Crisp cool-white overhead LED wind-tunnel ceiling reflection pool across the brushed-steel belt!
+        float ledPool = exp(-vWorld.z * vWorld.z * 0.28) * smoothstep(-6.8, -4.2, vWorld.x) * (1.0 - smoothstep(3.8, 6.4, vWorld.x)) * 0.16;
 
-        vec3 obsidianBg = vec3(0.0549, 0.0667, 0.0627); // Exact #0E1110
-        vec3 steelBelt = vec3(0.115, 0.128, 0.132) + vec3(0.012 * grain) + vec3(studioPool);
-        vec3 outerDeck = vec3(0.072, 0.082, 0.080) + vec3(0.022 * (deckGridX + deckGridZ));
+        vec3 obsidianBg = vec3(0.0549, 0.0667, 0.0627); // #0E1110 outer fade
+        vec3 steelBelt = vec3(0.16, 0.185, 0.205) + vec3(0.014 * grain) + vec3(ledPool * 0.94, ledPool * 0.98, ledPool * 1.05);
+        vec3 outerDeck = vec3(0.095, 0.112, 0.125) + vec3(0.025 * (deckGridX + deckGridZ)) + vec3(ledPool * 0.45);
 
         vec3 col = mix(outerDeck, steelBelt, inBelt) * contactShadow;
-        col = mix(col, vec3(0.032, 0.036, 0.038) + vec3(0.04 * slotLouvers), suctionSlot);
-        col += vec3(0.86, 0.90, 0.92) * tickX * 0.055 * inBelt * contactShadow;
-        col += vec3(0.55, 0.60, 0.62) * railLine * 0.48;
-        col += vec3(0.78, 0.20, 0.15) * centerLine * 0.22;
+        col = mix(col, vec3(0.04, 0.048, 0.055) + vec3(0.05 * slotLouvers), suctionSlot);
+        col += vec3(0.92, 0.96, 1.00) * tickX * 0.07 * inBelt * contactShadow;
+        col += vec3(0.72, 0.78, 0.84) * railLine * 0.55;
+        col += vec3(0.78, 0.22, 0.18) * centerLine * 0.22;
 
         col = mix(obsidianBg, col, radialFade);
         gl_FragColor = vec4(col, 1.0);
@@ -221,51 +221,85 @@ function buildRealWindTunnelChamber(): {
   floor.position.y = -0.004;
   group.add(floor);
 
-  // 2. Architectural Dark-Anodized Wind-Tunnel Test Section (3/4 Open-Observation Gallery + Far Slotted Wall)
-  const ribMat = new THREE.MeshStandardMaterial({ color: 0x1e2423, roughness: 0.44, metalness: 0.68 });
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x121615, roughness: 0.74, metalness: 0.22 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x323a38, roughness: 0.34, metalness: 0.76 });
-  const ledMat = new THREE.MeshBasicMaterial({ color: 0xbcc4c0 });
+  // 2. Crisp Cool-White-Lit Architectural Wind-Tunnel Chamber (Inspired by Modern Motorsport & Acrylic LED Wind Tunnels!)
+  const ribMat = new THREE.MeshStandardMaterial({ color: 0x2a3136, roughness: 0.40, metalness: 0.65 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x4b565e, roughness: 0.30, metalness: 0.78 });
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0xf7fbff });
+  const ledGlowMat = new THREE.MeshBasicMaterial({ color: 0xdcecff, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
 
   const tunnelHalfW = 6.20;
-  const tunnelH = 3.78;
+  const tunnelH = 3.68;
 
-  // Periodic architectural portal frames along tunnel test section (X = -5.4, -2.7, 0, +2.7, +5.4)
-  for (const xPos of [-5.4, -2.7, 0.0, 2.7, 5.4]) {
+  // Periodic architectural portal frames spanning full lengthened chamber (X = -7.0 .. +6.0)
+  for (const xPos of [-7.0, -3.8, -0.6, 2.6, 5.8]) {
     const farCol = new THREE.Mesh(new THREE.BoxGeometry(0.16, tunnelH, 0.22), ribMat);
     farCol.position.set(xPos, tunnelH * 0.5, -tunnelHalfW);
     group.add(farCol);
 
-    if (Math.abs(xPos) >= 5.3) {
+    if (xPos <= -6.9 || xPos >= 5.7) {
       const nearCol = new THREE.Mesh(new THREE.BoxGeometry(0.16, tunnelH, 0.22), ribMat);
       nearCol.position.set(xPos, tunnelH * 0.5, tunnelHalfW);
       group.add(nearCol);
     }
 
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, tunnelHalfW * 2 + 0.24), ribMat);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, tunnelHalfW * 2 + 0.24), ribMat);
     beam.position.set(xPos, tunnelH, 0);
     ceilingGroup.add(beam);
   }
 
-  // Far-side acoustic slotted test-section wall with authentic motorsport optical calibration scale ticks
-  const farWall = new THREE.Mesh(new THREE.PlaneGeometry(14.0, tunnelH), wallMat);
-  farWall.position.set(0, tunnelH * 0.5, -(tunnelHalfW + 0.06));
+  // Cool-White Top-Lit Slotted Acoustic Back Wall Shader (authentic bright white overhead LED falloff + diagonal baffle louvers like reference photo!)
+  const farWallMat = new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        // Vertical cool-white light wash spilling down from the bright linear overhead LED bar
+        float topWash = pow(clamp(vUv.y, 0.0, 1.0), 1.45);
+        float centerX = smoothstep(0.0, 0.20, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
+        float ledIntensity = topWash * (0.45 + 0.55 * centerX);
+
+        // Crisp subtle diagonal wind-tunnel acoustic baffle ribs catching the cool-white top light (just like reference!)
+        float diag = 0.5 + 0.5 * sin((vWorld.x * 9.5 + vWorld.y * 8.5) * 1.65);
+        float ribHighlight = smoothstep(0.35, 0.85, diag) * 0.11 * topWash;
+
+        // Horizontal datum calibration grooves
+        float hSlot = smoothstep(0.96, 1.0, fract(vWorld.y * 2.0)) * 0.04;
+
+        // Clean cool studio slate-white gradient (keeps bright car & white smoke crisp with high-end contrast!)
+        vec3 wallDark = vec3(0.075, 0.090, 0.105);
+        vec3 wallLit  = vec3(0.32, 0.37, 0.43);
+        vec3 col = mix(wallDark, wallLit, ledIntensity) + vec3(ribHighlight * 0.94, ribHighlight * 0.98, ribHighlight * 1.06) + vec3(hSlot);
+
+        // Edge fade at far upstream/downstream ends so tunnel dissolves cleanly into studio background
+        float edgeFade = smoothstep(0.0, 0.10, vUv.x) * (1.0 - smoothstep(0.90, 1.0, vUv.x));
+        col = mix(vec3(0.0549, 0.0667, 0.0627), col, edgeFade);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const farWall = new THREE.Mesh(new THREE.PlaneGeometry(16.0, tunnelH), farWallMat);
+  farWall.position.set(-0.5, tunnelH * 0.5, -(tunnelHalfW + 0.06));
   group.add(farWall);
 
-  for (const yDatum of [0.50, 1.00, 1.50, 2.10]) {
-    const datumRail = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.022, 0.03), trimMat);
-    datumRail.position.set(0, yDatum, -(tunnelHalfW - 0.04));
-    group.add(datumRail);
-  }
-
-  // Subtle etched tunnel station calibration band along the far acoustic wall (-4M .. +4M, crisp Swiss spacing)
+  // Subtle etched tunnel station calibration band along the far acoustic wall (-4M .. +4M)
   const scaleCanvas = document.createElement('canvas');
   scaleCanvas.width = 1024;
   scaleCanvas.height = 128;
   const sc = scaleCanvas.getContext('2d')!;
   sc.clearRect(0, 0, 1024, 128);
-  sc.strokeStyle = 'rgba(210, 220, 216, 0.22)';
-  sc.fillStyle = 'rgba(210, 220, 216, 0.34)';
+  sc.strokeStyle = 'rgba(235, 244, 255, 0.34)';
+  sc.fillStyle = 'rgba(235, 244, 255, 0.48)';
   sc.font = '500 22px monospace';
   sc.textAlign = 'center';
   for (let m = -4; m <= 4; m++) {
@@ -283,44 +317,53 @@ function buildRealWindTunnelChamber(): {
   const scaleTex = new THREE.CanvasTexture(scaleCanvas);
   const scaleBand = new THREE.Mesh(
     new THREE.PlaneGeometry(10.0, 0.55),
-    new THREE.MeshBasicMaterial({ map: scaleTex, transparent: true, opacity: 0.65, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ map: scaleTex, transparent: true, opacity: 0.60, depthWrite: false }),
   );
   scaleBand.position.set(0, 1.32, -(tunnelHalfW - 0.09));
   group.add(scaleBand);
 
-  // Longitudinal upper ceiling gantry rails (so the traversing PIV gantry rides flush on REAL tracks!)
+  // Longitudinal upper ceiling gantry rails
   for (const side of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.08, 0.12), trimMat);
-    rail.position.set(0, tunnelH - 0.16, side * (tunnelHalfW - 0.18));
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.08, 0.12), trimMat);
+    rail.position.set(-0.5, tunnelH - 0.16, side * (tunnelHalfW - 0.18));
     ceilingGroup.add(rail);
   }
 
-  // Three recessed linear wind-tunnel LED studio ceiling light bays (authentic motorsport wind-tunnel canopy!)
-  for (const zLed of [-1.75, 0.0, 1.75]) {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.06, 0.28), ribMat);
-    housing.position.set(0, tunnelH - 0.04, zLed);
+  // Bright Crisp Cool-White Overhead Linear Wind-Tunnel LED Light Bars + Soft Halo Bloom Strips (reference photo look!)
+  for (const zLed of [-2.4, 0.0, 2.4]) {
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.07, 0.32), ribMat);
+    housing.position.set(-0.5, tunnelH - 0.04, zLed);
     ceilingGroup.add(housing);
-    const diffuser = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 0.16), ledMat);
-    diffuser.position.set(0, tunnelH - 0.075, zLed);
+    const diffuser = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 0.22), ledMat);
+    diffuser.position.set(-0.5, tunnelH - 0.08, zLed);
     diffuser.rotation.x = Math.PI / 2;
     ceilingGroup.add(diffuser);
+    const glowHalo = new THREE.Mesh(new THREE.PlaneGeometry(12.0, 0.58), ledGlowMat);
+    glowHalo.position.set(-0.5, tunnelH - 0.10, zLed);
+    glowHalo.rotation.x = Math.PI / 2;
+    ceilingGroup.add(glowHalo);
   }
+  // Dedicated crisp white wall-washer LED tube directly along the top of the far acoustic wall (casts the iconic top light bar!)
+  const wallLedBar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 13.0, 12), ledMat);
+  wallLedBar.rotation.z = Math.PI / 2;
+  wallLedBar.position.set(-0.5, tunnelH - 0.18, -(tunnelHalfW - 0.24));
+  ceilingGroup.add(wallLedBar);
+
   group.add(ceilingGroup);
 
-  // 3. Giant 3.2 m Industrial Formula 1 Wind-Tunnel Turbine Fan + Hexagonal Honeycomb Flow-Straightener Nozzle!
-  // Replaces the flat upstream wall: 12 pitched carbon blades spinning freely inside a machined circular turbine shroud
-  // directly behind a translucent honeycomb contraction grille so all 112 full-body streamlines blast straight out of the fan!
+  // 3. Giant 3.36 m Industrial Formula 1 Wind-Tunnel Turbine Fan + Hexagonal Honeycomb Flow-Straightener (set cleanly back at x = -6.45 m!)
+  // Generous 3.0 m laminar settling zone between fan exit (x = -5.96 m) and F1 front wing (x = -2.94 m) so white smoke pours across the ENTIRE fan face!
   const fanGroup = new THREE.Group();
-  const fanX = -4.72;
-  const fanCenterY = 1.38;
+  const fanX = -6.45;
+  const fanCenterY = 1.46;
   const fanR = 1.68;
 
-  const shroudMat = new THREE.MeshStandardMaterial({ color: 0x1e2427, roughness: 0.34, metalness: 0.78, side: THREE.DoubleSide });
-  const flangeMat = new THREE.MeshStandardMaterial({ color: 0x3b454b, roughness: 0.26, metalness: 0.85 });
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x2a3137, roughness: 0.28, metalness: 0.65 });
+  const shroudMat = new THREE.MeshStandardMaterial({ color: 0x262e34, roughness: 0.32, metalness: 0.78, side: THREE.DoubleSide });
+  const flangeMat = new THREE.MeshStandardMaterial({ color: 0x4c5862, roughness: 0.24, metalness: 0.86 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x333c44, roughness: 0.26, metalness: 0.68 });
   const tipStripMat = new THREE.MeshBasicMaterial({ color: 0xc83226 });
-  const hubMat = new THREE.MeshStandardMaterial({ color: 0x6f7a81, roughness: 0.22, metalness: 0.88 });
-  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xd6f0ea });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x8d9aa4, roughness: 0.20, metalness: 0.88 });
+  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xf4faff });
 
   // Outer cylindrical turbine duct housing (aligned along X axis; bottom clears floor cleanly with zero blade clipping!)
   const ductGeo = new THREE.CylinderGeometry(fanR + 0.09, fanR + 0.13, 0.96, 48, 1, true);
@@ -626,7 +669,7 @@ export function WindTunnelCanvas({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0e1110);
-    scene.fog = new THREE.Fog(0x0e1110, 14.0, 28.0);
+    scene.fog = new THREE.Fog(0x0e1110, 18.0, 36.0);
     sceneRef.current = scene;
 
     const initW = Math.max(1, host.clientWidth);
@@ -640,27 +683,27 @@ export function WindTunnelCanvas({
     const envTex = lowTier ? null : tryCreateStudioEnvironment(renderer);
     if (envTex) scene.environment = envTex;
 
-    // Strong 4-light architectural studio rig guarantees bright glossy cars even without PMREM envMap!
-    scene.add(new THREE.HemisphereLight(0xf6f8f5, 0x161b19, envTex ? 0.65 : 1.05));
+    // Crisp Cool-White Wind-Tunnel Overhead Studio Lighting (bright daylight-white laboratory illumination!)
+    scene.add(new THREE.HemisphereLight(0xf6faff, 0x242c34, envTex ? 0.95 : 1.35));
 
-    const overheadKey = new THREE.DirectionalLight(0xfffdf8, envTex ? 2.4 : 2.9);
-    overheadKey.position.set(-1.2, 7.5, 2.6);
+    const overheadKey = new THREE.DirectionalLight(0xffffff, envTex ? 2.9 : 3.4);
+    overheadKey.position.set(-1.5, 8.2, 2.2);
     scene.add(overheadKey);
 
-    const frontKey = new THREE.DirectionalLight(0xf2f6fa, envTex ? 1.65 : 2.1);
-    frontKey.position.set(-6.5, 3.0, 4.6);
+    const frontKey = new THREE.DirectionalLight(0xf4f9ff, envTex ? 2.1 : 2.5);
+    frontKey.position.set(-6.8, 3.6, 5.2);
     scene.add(frontKey);
 
-    const rearRim = new THREE.DirectionalLight(0xc2d2e4, envTex ? 1.5 : 1.9);
-    rearRim.position.set(6.5, 2.8, -4.6);
+    const rearRim = new THREE.DirectionalLight(0xdcebff, envTex ? 1.8 : 2.2);
+    rearRim.position.set(6.8, 3.2, -4.6);
     scene.add(rearRim);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(p0.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
-    controls.minDistance = 2.2;
-    controls.maxDistance = 13.5;
+    controls.minDistance = 2.4;
+    controls.maxDistance = 16.5;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
     controlsRef.current = controls;

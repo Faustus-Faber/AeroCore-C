@@ -509,6 +509,22 @@ export function evaluateWindVelocity(
     }
   }
 
+  // 2B. Far-Field Potential-Flow Aerodynamic Pressure Dome (makes upper-fan white smoke arch smoothly over the car like real wind-tunnel laminar curtains!)
+  {
+    const domX = chassisMode === 'f1_26' ? -0.15 : 0.10;
+    const domRx = chassisMode === 'f1_26' ? 2.65 : 2.35;
+    const domH = chassisMode === 'f1_26' ? 1.08 : 1.44;
+    const rx = (x - domX) / domRx;
+    const rz = z / 1.35;
+    if (rx > -1.55 && rx < 1.55 && Math.abs(rz) < 1.45 && y > 0.35 && y < 3.10) {
+      const horizEnv = Math.exp(-rx * rx * 1.15 - rz * rz * 0.95);
+      const vertDecay = Math.exp(-Math.max(0, y - domH) * 0.72);
+      // Upward bow-wave lift upstream of peak (-rx > 0), gentle streamlined recovery downslope downstream (-rx < 0)
+      vy += -rx * 0.34 * horizEnv * vertDecay;
+      vx += 0.14 * horizEnv * vertDecay;
+    }
+  }
+
   // 3. Organic Turbulent Vortex-Shedding Curl in Trailing Wake (authentic swirling eddies behind rear wing & tires)
   if (wake > 0.16 && x > 1.4) {
     const turb = (wake - 0.16) * 0.24;
@@ -530,33 +546,35 @@ export function evaluateWindVelocity(
   out[4] = wake;
 }
 
-// Multi-Layer Full-Body 3D Seeding Matrix emerging directly from the giant turbine fan honeycomb face (x = -4.18 m)!
+// Multi-Layer Full-Fan 3D Seeding Matrix emitting white wind across ALL of the giant 3.36 m spinning turbine fan (x = -5.94 m)!
+// Covers bottom, middle, AND upper circular arcs of the giant fan (y = 0.06 m .. 2.86 m) so airflow blasts out of the ENTIRE fan face!
 function getRakeNozzles(
   preset: SmokeRakePreset,
   chassisMode: ChassisMode,
   rakeZ: number,
   isMobile: boolean,
 ): [number, number, number][] {
-  // Streamlines originate right at the giant spinning wind-tunnel fan exit grille (x = -4.22 m, centered at y = 1.38, R = 1.68 m)!
-  const x0 = -4.22;
+  // Streamlines originate flush at the giant spinning wind-tunnel fan exit grille (x = -5.94 m, centered at y = 1.46, R = 1.68 m)!
+  const x0 = -5.94;
+  const fanCy = 1.46;
+  const fanMaxR = 1.58;
   const pts: [number, number, number][] = [];
   const pushFromFan = (y: number, z: number) => {
-    // Keep every nozzle strictly inside the giant circular turbine mouth (R = 1.60 m; floor-level chord spans z = +-1.02 m!)
-    const dy = y - 1.38;
+    const dy = y - fanCy;
     const rad = Math.hypot(dy, z);
-    if (rad > 1.60) {
-      const k = 1.60 / rad;
-      pts.push([x0, Math.max(0.05, 1.38 + dy * k), z * k]);
+    if (rad > fanMaxR) {
+      const k = fanMaxR / rad;
+      pts.push([x0, Math.max(0.055, fanCy + dy * k), z * k]);
     } else {
       pts.push([x0, y, z]);
     }
   };
 
   if (preset === 'centerline') {
-    const nFil = chassisMode === 'f1_26' ? 16 : 16;
-    const stepY = chassisMode === 'f1_26' ? 0.064 : 0.088;
+    // Full-height vertical smoke comb spanning from floor right up to top of the giant fan!
+    const nFil = 20;
     for (let i = 0; i < nFil; i++) {
-      pts.push([x0, 0.055 + i * stepY, rakeZ]);
+      pushFromFan(0.06 + (i / (nFil - 1)) * 2.55, rakeZ);
     }
     return pts;
   }
@@ -564,10 +582,11 @@ function getRakeNozzles(
   if (preset === 'vortices') {
     for (const s of [-1, 1]) {
       for (const dy of [-0.04, 0.0, 0.04]) {
-        pts.push([x0, 0.20 + dy, s * 0.89]); // front-wing endplates
-        pts.push([x0, 0.12 + dy * 0.5, s * 0.72]); // floor edge
-        pts.push([x0, 0.44 + dy, s * 0.78]); // front tire outwash
-        pts.push([x0, 0.78 + dy, s * 0.58]); // rear-wing tips
+        pushFromFan(0.20 + dy, s * 0.89); // front-wing endplates
+        pushFromFan(0.12 + dy * 0.5, s * 0.72); // floor edge
+        pushFromFan(0.44 + dy, s * 0.78); // front tire outwash
+        pushFromFan(0.80 + dy, s * 0.58); // rear-wing tips
+        pushFromFan(1.45 + dy, s * 0.85); // mid-fan upper canopy
       }
     }
     return pts;
@@ -576,63 +595,75 @@ function getRakeNozzles(
   if (preset === 'underfloor') {
     const zs = [-0.82, -0.68, -0.54, -0.40, -0.26, -0.13, 0.0, 0.13, 0.26, 0.40, 0.54, 0.68, 0.82];
     for (const z of zs) {
-      pts.push([x0, 0.052, z]);
-      pts.push([x0, 0.105, z]);
-      pts.push([x0, 0.165, z]);
+      pushFromFan(0.06, z);
+      pushFromFan(0.12, z);
+      pushFromFan(0.19, z);
     }
     return pts;
   }
 
-  // DEFAULT: 'full' — Full-Body 3D Aerodynamic Streamline Curtain hitting EVERY component of the car!
+  // DEFAULT: 'full' — Full-Fan 3D Streamline Volume emitting evenly across ALL of the giant circular fan (bottom, middle & top!)
   // Desktop: 112 streamlines (57,344 verts <= 65,535 Uint16!) | Mobile: 68 streamlines (34,816 verts <= 65,535 Uint16!)
   if (chassisMode === 'f1_26') {
     const layers: { y: number; nZ: number; zMax: number }[] = isMobile
       ? [
-          { y: 0.06, nZ: 11, zMax: 0.90 }, // Front wing lower + underfloor + tire contact patch
-          { y: 0.18, nZ: 13, zMax: 0.93 }, // Front wing flaps + endplates + floor edge
-          { y: 0.34, nZ: 13, zMax: 0.92 }, // Front tires + nose + sidepod undercut
-          { y: 0.52, nZ: 12, zMax: 0.88 }, // Tire crowns + sidepod downwash + mirrors
-          { y: 0.70, nZ: 11, zMax: 0.76 }, // Halo + upper sidepod + beam wing
-          { y: 0.88, nZ: 8, zMax: 0.62 },  // Roll-hoop airbox + rear wing mainplane & tips
+          { y: 0.07, nZ: 8, zMax: 0.86 },  // Bottom fan lip -> front wing & floor
+          { y: 0.24, nZ: 9, zMax: 0.96 },  // Front wing flaps, endplates & tires
+          { y: 0.48, nZ: 9, zMax: 1.05 },  // Nose, tire crowns & sidepods
+          { y: 0.76, nZ: 9, zMax: 1.15 },  // Halo, engine cover & rear wing
+          { y: 1.12, nZ: 8, zMax: 1.32 },  // Mid-fan canopy arching over airbox
+          { y: 1.54, nZ: 8, zMax: 1.44 },  // Center-fan horizontal jet
+          { y: 1.98, nZ: 7, zMax: 1.34 },  // Upper-mid fan laminar curtain
+          { y: 2.38, nZ: 6, zMax: 1.12 },  // Upper fan dome
+          { y: 2.74, nZ: 4, zMax: 0.76 },  // Top crown of giant fan
         ]
       : [
-          { y: 0.055, nZ: 17, zMax: 0.92 }, // Ground-hugging underfloor + front wing mainplane + tire squirt
-          { y: 0.155, nZ: 19, zMax: 0.94 }, // Front wing elements + endplates + front wheel inner/outer
-          { y: 0.285, nZ: 19, zMax: 0.94 }, // Nose + front tires + sidepod inlets & undercut
-          { y: 0.440, nZ: 18, zMax: 0.92 }, // Front suspension + tire shoulders + sidepod body
-          { y: 0.600, nZ: 16, zMax: 0.84 }, // Tire crowns + mirrors + upper sidepod downwash
-          { y: 0.760, nZ: 13, zMax: 0.70 }, // Halo + cockpit + engine cover + rear-wing lower
-          { y: 0.910, nZ: 10, zMax: 0.60 }, // Airbox + rear-wing upper flap & tip vortices
+          { y: 0.065, nZ: 12, zMax: 0.88 }, // Floor / underbody / front wing mainplane
+          { y: 0.21,  nZ: 13, zMax: 0.96 }, // Front wing flaps & endplate outwash
+          { y: 0.39,  nZ: 13, zMax: 1.05 }, // Front wheels, suspension & sidepod undercut
+          { y: 0.60,  nZ: 13, zMax: 1.16 }, // Tire crowns, sidepod downwash & mirrors
+          { y: 0.84,  nZ: 12, zMax: 1.24 }, // Halo, airbox & rear-wing mainplane/tips
+          { y: 1.14,  nZ: 11, zMax: 1.38 }, // Lower-mid fan arching cleanly over car dome
+          { y: 1.48,  nZ: 11, zMax: 1.48 }, // Dead-center fan axis (full circular width!)
+          { y: 1.84,  nZ: 10, zMax: 1.42 }, // Upper-mid fan laminar white sheets
+          { y: 2.20,  nZ: 9,  zMax: 1.26 }, // Upper fan arch
+          { y: 2.54,  nZ: 6,  zMax: 0.98 }, // High upper fan arc
+          { y: 2.84,  nZ: 4,  zMax: 0.62 }, // Very top of the giant spinning fan!
         ];
     for (let li = 0; li < layers.length; li++) {
       const L = layers[li]!;
       for (let i = 0; i < L.nZ; i++) {
         const frac = L.nZ === 1 ? 0.5 : i / (L.nZ - 1);
         const z = (frac * 2 - 1) * L.zMax;
-        // Subtle deterministic stagger so neighboring streamlines create lush organic 3D CFD depth
         const dyJ = ((li + i) % 2 === 0 ? 1 : -1) * 0.012;
-        pushFromFan(Math.max(0.042, L.y + dyJ), z);
+        pushFromFan(Math.max(0.055, L.y + dyJ), z);
       }
     }
   } else {
-    // DrivAerML Full-Body 3D Seeding Matrix (bumper, wheel arches, hood, windshield, side mirrors, doors, fastback roof!)
+    // DrivAerML Full-Fan 3D Seeding Matrix (bottom bumper all the way to the top crown of the giant fan!)
     const layers: { y: number; nZ: number; zMax: number }[] = isMobile
       ? [
-          { y: 0.08, nZ: 10, zMax: 0.90 },
-          { y: 0.28, nZ: 12, zMax: 0.94 },
-          { y: 0.52, nZ: 12, zMax: 0.94 },
-          { y: 0.78, nZ: 12, zMax: 0.92 },
-          { y: 1.04, nZ: 12, zMax: 0.92 }, // Mirrors + greenhouse + A-pillars
-          { y: 1.32, nZ: 10, zMax: 0.72 }, // Roof + C-pillar vortices
+          { y: 0.09, nZ: 8, zMax: 0.88 },
+          { y: 0.34, nZ: 9, zMax: 1.02 },
+          { y: 0.66, nZ: 9, zMax: 1.12 },
+          { y: 1.00, nZ: 9, zMax: 1.24 }, // Mirrors & windshield
+          { y: 1.36, nZ: 9, zMax: 1.40 }, // Roofline & C-pillar vortices
+          { y: 1.76, nZ: 8, zMax: 1.42 }, // Over-roof white laminar curtain
+          { y: 2.16, nZ: 7, zMax: 1.26 }, // Upper fan arc
+          { y: 2.54, nZ: 5, zMax: 0.96 }, // Top fan crown
+          { y: 2.82, nZ: 4, zMax: 0.62 },
         ]
       : [
-          { y: 0.075, nZ: 16, zMax: 0.92 }, // Underbody + front splitter + lower tires
-          { y: 0.240, nZ: 18, zMax: 0.96 }, // Front bumper grille + front wheel wells
-          { y: 0.450, nZ: 18, zMax: 0.96 }, // Headlights + fender flares + doors
-          { y: 0.680, nZ: 18, zMax: 0.96 }, // Hood + side beltline + rear quarters
-          { y: 0.920, nZ: 17, zMax: 0.94 }, // Windshield base + side mirrors + side windows
-          { y: 1.150, nZ: 14, zMax: 0.80 }, // A-pillars + upper greenhouse + fastback slope
-          { y: 1.380, nZ: 11, zMax: 0.66 }, // Roofline + C-pillar trailing vortices
+          { y: 0.08,  nZ: 12, zMax: 0.90 }, // Front splitter & underbody
+          { y: 0.29,  nZ: 13, zMax: 1.00 }, // Bumper grille & wheel wells
+          { y: 0.54,  nZ: 13, zMax: 1.08 }, // Headlights, fenders & doors
+          { y: 0.82,  nZ: 13, zMax: 1.18 }, // Hood, windshield base & side mirrors
+          { y: 1.12,  nZ: 12, zMax: 1.32 }, // Greenhouse & A-pillars
+          { y: 1.44,  nZ: 12, zMax: 1.46 }, // Roofline & center of giant fan
+          { y: 1.78,  nZ: 11, zMax: 1.44 }, // Overhead arched laminar curtain
+          { y: 2.12,  nZ: 10, zMax: 1.30 }, // Upper-mid fan
+          { y: 2.46,  nZ: 8,  zMax: 1.06 }, // High upper fan
+          { y: 2.78,  nZ: 6,  zMax: 0.72 }, // Top crown of giant fan!
         ];
     for (let li = 0; li < layers.length; li++) {
       const L = layers[li]!;
@@ -640,7 +671,7 @@ function getRakeNozzles(
         const frac = L.nZ === 1 ? 0.5 : i / (L.nZ - 1);
         const z = (frac * 2 - 1) * L.zMax;
         const dyJ = ((li + i) % 2 === 0 ? 1 : -1) * 0.014;
-        pushFromFan(Math.max(0.05, L.y + dyJ), z);
+        pushFromFan(Math.max(0.06, L.y + dyJ), z);
       }
     }
   }
@@ -659,9 +690,9 @@ export function buildVolumetricSmokeRibbons(
   isMobile = false,
 ): { group: THREE.Group; mat: THREE.ShaderMaterial } {
   const nozzles = getRakeNozzles(preset, chassisMode, rakeZ, isMobile);
-  // Fine 0.072 m RK4 steps x 128 = 9.22 m full tunnel sweep directly from giant fan exit (x=-4.16) to rear exhaust (+5.06)!
+  // Fine 0.088 m RK4 steps x 128 = 11.26 m full wind-tunnel sweep directly from giant fan (x = -5.94) to exhaust (+5.32)!
   const STEPS = 128;
-  const DS = 0.072;
+  const DS = 0.088;
 
   const totalVerts = nozzles.length * 2 * STEPS * 2;
   const totalIdx = nozzles.length * 2 * (STEPS - 1) * 6;
@@ -765,10 +796,10 @@ export function buildVolumetricSmokeRibbons(
         const speed = spBuf[s]!, wake = wkBuf[s]!;
         const u = s / (STEPS - 1);
 
-        // Smooth anti-aliased silky CFD ribbons (thick enough for zero sub-pixel dotting on mobile & crisp on desktop!)
+        // Silky soft-feathered volumetric white wind-tunnel smoke ribbons (billowing smoothly across full fan volume!)
         const halfW = isDenseFull
-          ? (isMobile ? 0.0115 : 0.0085) + 0.0065 * u * u + 0.014 * wake
-          : 0.0115 + 0.018 * u * u + 0.036 * wake;
+          ? (isMobile ? 0.0145 : 0.0125) + 0.009 * u * u + 0.020 * wake
+          : 0.0135 + 0.020 * u * u + 0.038 * wake;
 
         let bx = 0, by = sheet === 0 ? 1 : 0, bz = sheet === 0 ? 0 : 1;
         const dot = bx * tx + by * ty + bz * tz;
@@ -879,8 +910,9 @@ export function buildVolumetricSmokeRibbons(
         // Clean entry from upstream nozzle (u > 0.02) and smooth fade into rear exhaust (u > 0.82)
         float endFade = smoothstep(0.0, 0.04, vUv.x) * (1.0 - smoothstep(0.80, 1.0, vUv.x));
 
-        // Mode 0: Authentic Photorealistic Wind-Tunnel Glycol Mist
-        vec3 glycolCol = mix(vec3(0.88, 0.90, 0.92), vec3(0.66, 0.74, 0.80), clamp(vWake * 0.9, 0.0, 1.0));
+        // Mode 0 (Default): Pure Cool-White Studio-Lit Wind-Tunnel Glycol Smoke (bright overhead white mist -> icy silver wake!)
+        float topLit = smoothstep(0.05, 2.2, vHeight) * 0.08;
+        vec3 glycolCol = mix(vec3(0.92, 0.95, 0.99) + vec3(topLit), vec3(0.74, 0.82, 0.91), clamp(vWake * 0.85, 0.0, 1.0));
 
         // Mode 1: Authentic OpenFOAM / F1 CFD Velocity Spectrum (matching real motorsport post-processing!)
         // Slow impact/stagnation (<0.80) = Magenta-Crimson -> Amber-Gold (0.95) -> Luminous Lime-Green (1.08) -> Emerald/Cyan Suction (>1.22)
@@ -902,9 +934,9 @@ export function buildVolumetricSmokeRibbons(
 
         vec3 col = mix(glycolCol, cfdCol, uVelocityMode);
 
-        // Rich yet translucent CFD streamlines so the entire car body gleams cleanly through the full-body flow volume!
-        float denseAlpha = mix(0.74, 0.62, uDenseFull);
-        float baseAlpha = mix(denseAlpha, denseAlpha * 0.66, vWake) * pulse * fine;
+        // Balanced airy translucency so 114 full-fan white smoke streams read lush & realistic without obscuring the car!
+        float denseAlpha = mix(0.72, mix(0.42, 0.56, uVelocityMode), uDenseFull);
+        float baseAlpha = mix(denseAlpha, denseAlpha * 0.62, vWake) * pulse * fine;
         float alpha = core * baseAlpha * endFade;
         gl_FragColor = vec4(col, alpha);
       }
