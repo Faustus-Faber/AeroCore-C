@@ -530,15 +530,27 @@ export function evaluateWindVelocity(
   out[4] = wake;
 }
 
-// Multi-Layer Full-Body 3D Seeding Matrix covering ENTIRE car width & height (stays strictly <= 65,535 verts for Uint16!)
+// Multi-Layer Full-Body 3D Seeding Matrix emerging directly from the giant turbine fan honeycomb face (x = -4.18 m)!
 function getRakeNozzles(
   preset: SmokeRakePreset,
   chassisMode: ChassisMode,
   rakeZ: number,
   isMobile: boolean,
 ): [number, number, number][] {
-  const x0 = chassisMode === 'f1_26' ? -3.55 : -3.35;
+  // Streamlines originate right at the giant spinning wind-tunnel fan exit grille (x = -4.22 m, centered at y = 1.38, R = 1.68 m)!
+  const x0 = -4.22;
   const pts: [number, number, number][] = [];
+  const pushFromFan = (y: number, z: number) => {
+    // Keep every nozzle strictly inside the giant circular turbine mouth (R = 1.60 m; floor-level chord spans z = +-1.02 m!)
+    const dy = y - 1.38;
+    const rad = Math.hypot(dy, z);
+    if (rad > 1.60) {
+      const k = 1.60 / rad;
+      pts.push([x0, Math.max(0.05, 1.38 + dy * k), z * k]);
+    } else {
+      pts.push([x0, y, z]);
+    }
+  };
 
   if (preset === 'centerline') {
     const nFil = chassisMode === 'f1_26' ? 16 : 16;
@@ -599,7 +611,7 @@ function getRakeNozzles(
         const z = (frac * 2 - 1) * L.zMax;
         // Subtle deterministic stagger so neighboring streamlines create lush organic 3D CFD depth
         const dyJ = ((li + i) % 2 === 0 ? 1 : -1) * 0.012;
-        pts.push([x0, Math.max(0.042, L.y + dyJ), z]);
+        pushFromFan(Math.max(0.042, L.y + dyJ), z);
       }
     }
   } else {
@@ -628,7 +640,7 @@ function getRakeNozzles(
         const frac = L.nZ === 1 ? 0.5 : i / (L.nZ - 1);
         const z = (frac * 2 - 1) * L.zMax;
         const dyJ = ((li + i) % 2 === 0 ? 1 : -1) * 0.014;
-        pts.push([x0, Math.max(0.05, L.y + dyJ), z]);
+        pushFromFan(Math.max(0.05, L.y + dyJ), z);
       }
     }
   }
@@ -647,9 +659,9 @@ export function buildVolumetricSmokeRibbons(
   isMobile = false,
 ): { group: THREE.Group; mat: THREE.ShaderMaterial } {
   const nozzles = getRakeNozzles(preset, chassisMode, rakeZ, isMobile);
-  // Fine 0.068 m RK4 steps x 128 = 8.70 m full tunnel sweep; 112 lines x 512 verts = 57,344 <= 65,535 (Uint16 safe!)
+  // Fine 0.072 m RK4 steps x 128 = 9.22 m full tunnel sweep directly from giant fan exit (x=-4.16) to rear exhaust (+5.06)!
   const STEPS = 128;
-  const DS = 0.068;
+  const DS = 0.072;
 
   const totalVerts = nozzles.length * 2 * STEPS * 2;
   const totalIdx = nozzles.length * 2 * (STEPS - 1) * 6;
@@ -933,12 +945,8 @@ export function buildVolumetricSmokeRibbons(
       tip.position.set(p[0], p[1], p[2]);
       group.add(tip);
     }
-  } else {
-    // Ultra-clean flush upstream floor manifold rail (sits cleanly on boundary-layer suction slot at x0)
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.016, 2.24), mastMat);
-    rail.position.set(x0 - 0.025, 0.008, 0);
-    group.add(rail);
   }
+  // In Full-Body / Vortices / Underfloor modes, airflow emerges cleanly straight out of the giant turbine fan honeycomb face!
 
   return { group, mat };
 }

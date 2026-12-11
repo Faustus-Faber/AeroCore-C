@@ -42,11 +42,11 @@ interface WindTunnelCanvasProps {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  aero_34:   { pos: [-5.35, 1.56, 3.95], target: [-0.20, 0.42, 0.0] },
-  side:      { pos: [-0.15, 0.94, 9.20], target: [-0.15, 0.48, 0.0] },
-  rear_wake: { pos: [5.45,  1.56, 3.55], target: [0.15,  0.46, 0.0] },
-  underbody: { pos: [-4.50, 0.46, 3.00], target: [-0.10, 0.24, 0.0] },
-  top_plan:  { pos: [-0.15, 10.60, 0.65], target: [-0.15, 0.25, 0.0] },
+  aero_34:   { pos: [2.35,  1.86, 7.75], target: [-0.85, 0.68, 0.0] },
+  side:      { pos: [-0.85, 1.16, 10.80], target: [-0.85, 0.68, 0.0] },
+  rear_wake: { pos: [5.45,  1.62, 3.65], target: [-0.35, 0.58, 0.0] },
+  underbody: { pos: [-3.95, 0.48, 3.35], target: [-0.25, 0.26, 0.0] },
+  top_plan:  { pos: [-0.65, 11.40, 0.65], target: [-0.65, 0.25, 0.0] },
 };
 
 function computeResponsiveFov(width: number, height: number): number {
@@ -59,10 +59,13 @@ function getScaledPresetPose(preset: CameraPreset, width: number, height: number
   const target = new THREE.Vector3(...p.target);
   const pos = new THREE.Vector3(...p.pos);
   const aspect = width / Math.max(1, height);
-  // Pull camera cleanly back on narrow portrait phones so the entire 5.6 m F1 car fits nose-to-tail!
+  // Center cleanly on the full car + upstream fan on narrow portrait phones so neither nose nor rear wing crops!
   if (aspect < 0.85) {
-    const scale = 1.0 + (0.85 - Math.max(0.42, aspect)) * 1.48;
-    if (preset === 'aero_34') target.x -= 0.22;
+    if (preset === 'aero_34') {
+      target.set(-0.45, 0.62, 0.0);
+      pos.set(1.95, 1.78, 7.85);
+    }
+    const scale = 1.0 + (0.85 - Math.max(0.42, aspect)) * 1.45;
     pos.sub(target).multiplyScalar(scale).add(target);
   }
   return { pos, target };
@@ -139,6 +142,7 @@ function tryCreateStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Textur
 function buildRealWindTunnelChamber(): {
   group: THREE.Group;
   ceilingGroup: THREE.Group;
+  fanRotor: THREE.Group;
   beltMat: THREE.ShaderMaterial;
 } {
   const group = new THREE.Group();
@@ -303,41 +307,182 @@ function buildRealWindTunnelChamber(): {
   }
   group.add(ceilingGroup);
 
-  // 3. Upstream Contraction Nozzle Collar & Honeycomb Flow-Straightener Intake Screen (x = -5.55 m)
-  const screenCanvas = document.createElement('canvas');
-  screenCanvas.width = 256;
-  screenCanvas.height = 128;
-  const sctx = screenCanvas.getContext('2d')!;
-  sctx.fillStyle = '#0d1110';
-  sctx.fillRect(0, 0, 256, 128);
-  sctx.strokeStyle = 'rgba(130, 146, 142, 0.28)';
-  sctx.lineWidth = 1.2;
-  for (let gx = 0; gx <= 256; gx += 12) {
-    sctx.beginPath();
-    sctx.moveTo(gx, 0);
-    sctx.lineTo(gx, 128);
-    sctx.stroke();
-  }
-  for (let gy = 0; gy <= 128; gy += 12) {
-    sctx.beginPath();
-    sctx.moveTo(0, gy);
-    sctx.lineTo(256, gy);
-    sctx.stroke();
-  }
-  const screenTex = new THREE.CanvasTexture(screenCanvas);
-  screenTex.wrapS = THREE.RepeatWrapping;
-  screenTex.wrapT = THREE.RepeatWrapping;
-  screenTex.repeat.set(4, 2);
+  // 3. Giant 3.2 m Industrial Formula 1 Wind-Tunnel Turbine Fan + Hexagonal Honeycomb Flow-Straightener Nozzle!
+  // Replaces the flat upstream wall: 12 pitched carbon blades spinning freely inside a machined circular turbine shroud
+  // directly behind a translucent honeycomb contraction grille so all 112 full-body streamlines blast straight out of the fan!
+  const fanGroup = new THREE.Group();
+  const fanX = -4.72;
+  const fanCenterY = 1.38;
+  const fanR = 1.68;
 
-  const nozzleScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(tunnelHalfW * 2, tunnelH),
-    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0.56 }),
+  const shroudMat = new THREE.MeshStandardMaterial({ color: 0x1e2427, roughness: 0.34, metalness: 0.78, side: THREE.DoubleSide });
+  const flangeMat = new THREE.MeshStandardMaterial({ color: 0x3b454b, roughness: 0.26, metalness: 0.85 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x2a3137, roughness: 0.28, metalness: 0.65 });
+  const tipStripMat = new THREE.MeshBasicMaterial({ color: 0xc83226 });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x6f7a81, roughness: 0.22, metalness: 0.88 });
+  const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xd6f0ea });
+
+  // Outer cylindrical turbine duct housing (aligned along X axis; bottom clears floor cleanly with zero blade clipping!)
+  const ductGeo = new THREE.CylinderGeometry(fanR + 0.09, fanR + 0.13, 0.96, 48, 1, true);
+  ductGeo.rotateZ(Math.PI / 2);
+  const ductMesh = new THREE.Mesh(ductGeo, shroudMat);
+  ductMesh.position.set(fanX, fanCenterY, 0);
+  fanGroup.add(ductMesh);
+
+  // Dark acoustic turbine plenum backing so spinning carbon blades silhouette cleanly
+  const backDisk = new THREE.Mesh(
+    new THREE.CircleGeometry(fanR + 0.08, 48),
+    new THREE.MeshBasicMaterial({ color: 0x080b0b }),
   );
-  nozzleScreen.rotation.y = Math.PI / 2;
-  nozzleScreen.position.set(-5.55, tunnelH * 0.5, 0);
-  group.add(nozzleScreen);
+  backDisk.rotation.y = Math.PI / 2;
+  backDisk.position.set(fanX - 0.46, fanCenterY, 0);
+  fanGroup.add(backDisk);
 
-  return { group, ceilingGroup, beltMat };
+  // Subtle backlit cyan-slate turbine ring inside the plenum behind the rotor
+  const backGlowRing = new THREE.Mesh(
+    new THREE.TorusGeometry(fanR * 0.84, 0.026, 10, 48),
+    new THREE.MeshBasicMaterial({ color: 0x42827a, transparent: true, opacity: 0.65 }),
+  );
+  backGlowRing.rotation.y = Math.PI / 2;
+  backGlowRing.position.set(fanX - 0.32, fanCenterY, 0);
+  fanGroup.add(backGlowRing);
+
+  // Machined front bellmouth exit lip & rear structural flange rings
+  const frontLip = new THREE.Mesh(new THREE.TorusGeometry(fanR + 0.08, 0.085, 16, 48), flangeMat);
+  frontLip.rotation.y = Math.PI / 2;
+  frontLip.position.set(fanX + 0.46, fanCenterY, 0);
+  fanGroup.add(frontLip);
+
+  const rearLip = new THREE.Mesh(new THREE.TorusGeometry(fanR + 0.12, 0.075, 14, 48), shroudMat);
+  rearLip.rotation.y = Math.PI / 2;
+  rearLip.position.set(fanX - 0.44, fanCenterY, 0);
+  fanGroup.add(rearLip);
+
+  // Recessed illuminated LED halo ring inside the turbine mouth
+  const frontLedRing = new THREE.Mesh(new THREE.TorusGeometry(fanR - 0.01, 0.020, 10, 48), ledRingMat);
+  frontLedRing.rotation.y = Math.PI / 2;
+  frontLedRing.position.set(fanX + 0.36, fanCenterY, 0);
+  fanGroup.add(frontLedRing);
+
+  // Side structural A-frame pedestals anchored strictly OUTSIDE the circular turbine shroud (0% blade interference!)
+  for (const side of [-1, 1]) {
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.14, 0.38), shroudMat);
+    foot.position.set(fanX, 0.07, side * (fanR + 0.16));
+    fanGroup.add(foot);
+
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.76, fanCenterY * 0.92, 0.16), flangeMat);
+    leg.position.set(fanX, fanCenterY * 0.48, side * (fanR + 0.12));
+    fanGroup.add(leg);
+  }
+  // Thin flush floor sill strictly below the circular lip (y = 0..0.025)
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.024, (fanR + 0.25) * 2), shroudMat);
+  sill.position.set(fanX, 0.012, 0);
+  fanGroup.add(sill);
+
+  // 4 radial aerodynamic stator vanes supporting the central drive motor behind the rotor
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const vane = new THREE.Mesh(new THREE.BoxGeometry(0.14, fanR * 1.94, 0.038), flangeMat);
+    vane.position.set(fanX - 0.20, fanCenterY, 0);
+    vane.rotation.x = ang;
+    fanGroup.add(vane);
+  }
+
+  // Rotating 12-Blade Pitched Carbon-Fiber Rotor Assembly + Machined Bullet Spinner Nose Cone!
+  const fanRotor = new THREE.Group();
+  fanRotor.position.set(fanX + 0.06, fanCenterY, 0);
+
+  const hubCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.44, 24), hubMat);
+  hubCyl.rotation.z = Math.PI / 2;
+  fanRotor.add(hubCyl);
+
+  const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.44, 24), hubMat);
+  noseCone.rotation.z = -Math.PI / 2;
+  noseCone.position.set(0.42, 0, 0);
+  fanRotor.add(noseCone);
+
+  const capBolt = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 12), tipStripMat);
+  capBolt.position.set(0.62, 0, 0);
+  fanRotor.add(capBolt);
+
+  const nBlades = 12;
+  const bladeLen = fanR - 0.35;
+  const bladeGeo = new THREE.BoxGeometry(0.034, bladeLen, 0.27);
+  const leadGeo = new THREE.BoxGeometry(0.038, bladeLen, 0.032);
+  const tipGeo = new THREE.BoxGeometry(0.038, 0.075, 0.272);
+
+  for (let b = 0; b < nBlades; b++) {
+    const holder = new THREE.Group();
+    holder.rotation.x = (b / nBlades) * Math.PI * 2;
+
+    const pitchGroup = new THREE.Group();
+    pitchGroup.position.set(0.06, 0.30 + bladeLen * 0.5, 0);
+    // 32 deg aerodynamic blade pitch driving laminar airflow straight forward along +X!
+    pitchGroup.rotation.y = 0.56;
+
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    const leadEdge = new THREE.Mesh(leadGeo, hubMat);
+    leadEdge.position.set(0, 0, 0.125);
+    const tipBand = new THREE.Mesh(tipGeo, tipStripMat);
+    tipBand.position.set(0, bladeLen * 0.5 - 0.045, 0);
+
+    pitchGroup.add(blade, leadEdge, tipBand);
+    holder.add(pitchGroup);
+    fanRotor.add(holder);
+  }
+  fanGroup.add(fanRotor);
+
+  // Translucent Hexagonal Honeycomb Flow-Straightener Grille mounted flush across the turbine exit (x = -4.24 m)
+  const hexCanvas = document.createElement('canvas');
+  hexCanvas.width = 256;
+  hexCanvas.height = 256;
+  const hctx = hexCanvas.getContext('2d')!;
+  hctx.clearRect(0, 0, 256, 256);
+  hctx.strokeStyle = 'rgba(186, 204, 200, 0.56)';
+  hctx.lineWidth = 2.0;
+  const rHex = 10;
+  const dxHex = rHex * 1.5;
+  const dyHex = rHex * Math.sqrt(3);
+  for (let row = -1; row < 18; row++) {
+    for (let col = -1; col < 20; col++) {
+      const cxH = col * dxHex;
+      const cyH = row * dyHex + (col % 2 === 0 ? 0 : dyHex * 0.5);
+      hctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        const px = cxH + rHex * Math.cos(a);
+        const py = cyH + rHex * Math.sin(a);
+        if (k === 0) hctx.moveTo(px, py);
+        else hctx.lineTo(px, py);
+      }
+      hctx.closePath();
+      hctx.stroke();
+    }
+  }
+  const hexTex = new THREE.CanvasTexture(hexCanvas);
+  hexTex.wrapS = THREE.RepeatWrapping;
+  hexTex.wrapT = THREE.RepeatWrapping;
+  hexTex.repeat.set(1.7, 1.7);
+
+  const honeycombGrille = new THREE.Mesh(
+    new THREE.CircleGeometry(fanR + 0.02, 48),
+    new THREE.MeshBasicMaterial({ map: hexTex, transparent: true, opacity: 0.40, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  honeycombGrille.rotation.y = Math.PI / 2;
+  honeycombGrille.position.set(fanX + 0.47, fanCenterY, 0);
+  fanGroup.add(honeycombGrille);
+
+  // Sleek stainless concentric protective rings across exit grille
+  for (const rWire of [0.58, 1.08]) {
+    const wire = new THREE.Mesh(new THREE.TorusGeometry(rWire, 0.009, 8, 40), flangeMat);
+    wire.rotation.y = Math.PI / 2;
+    wire.position.set(fanX + 0.48, fanCenterY, 0);
+    fanGroup.add(wire);
+  }
+
+  group.add(fanGroup);
+
+  return { group, ceilingGroup, fanRotor, beltMat };
 }
 
 export function WindTunnelCanvas({
@@ -525,8 +670,8 @@ export function WindTunnelCanvas({
     };
     controls.addEventListener('start', cancelPresetGlide);
 
-    // Mount Real Architectural Wind-Tunnel Chamber + Moving Steel Belt + Overhead Ceiling Bays!
-    const { group: tunnelGroup, ceilingGroup, beltMat } = buildRealWindTunnelChamber();
+    // Mount Real Architectural Wind-Tunnel Chamber + Giant Spinning Turbine Fan + Moving Steel Belt!
+    const { group: tunnelGroup, ceilingGroup, fanRotor, beltMat } = buildRealWindTunnelChamber();
     scene.add(tunnelGroup);
 
     const piv = createPivWakePlane();
@@ -586,6 +731,12 @@ export function WindTunnelCanvas({
       if (beltMat.uniforms.uTime && beltMat.uniforms.uWind) {
         beltMat.uniforms.uTime.value = simTime;
         beltMat.uniforms.uWind.value = s.showStreamlines ? windFactor : 0.22 * windFactor;
+      }
+
+      // Spin giant upstream wind-tunnel turbine rotor cleanly proportional to real wind speed!
+      if (!reducedMotion) {
+        const fanRate = s.showStreamlines ? 5.8 * (s.windSpeedMs / 50.0) : 0.65;
+        fanRotor.rotation.x -= dt * fanRate;
       }
 
       if (f1RigRef.current && f1RigRef.current.group.visible && !reducedMotion) {
