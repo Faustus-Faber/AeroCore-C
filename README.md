@@ -10,6 +10,8 @@
 
 <p align="center">
   <strong>Developed by <a href="https://github.com/Faustus-Faber">Farhan Zarif (@Faustus-Faber)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://aerocore-c.vercel.app">Live 3D Wind Tunnel &amp; Benchmarks (Vercel)</a></strong>
 </p>
 
 <p align="center">
