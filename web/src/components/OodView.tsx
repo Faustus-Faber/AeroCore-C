@@ -27,35 +27,85 @@ const SPLIT_META: Record<string, { title: string; physics: string }> = {
 
 export function OodView({ benchmark, onInspectCar }: OodViewProps) {
   const [coveragePct, setCoveragePct] = useState<number>(80);
+  const [useConstRef, setUseConstRef] = useState<boolean>(true);
 
-  const curvePoints = useMemo(() => {
+  const splitLookup = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const c of benchmark.catalog) m.set(c.run_id, c.split);
+    return m;
+  }, [benchmark.catalog]);
+
+  const { curvePoints, activePoint, fullMaeFus, abstain50Fus, fusedUqCorr } = useMemo(() => {
     const sorted = [...benchmark.test_cars].sort((a, b) => a.ood_u - b.ood_u);
+    const getErrFus = (c: (typeof sorted)[number]) =>
+      Math.abs((useConstRef ? c.cd_fus_cr - c.cd_gt_cr : c.cd_fus - c.cd_gt) * 1000);
+    const getErrNn = (c: (typeof sorted)[number]) =>
+      Math.abs((useConstRef ? c.cd_nn_cr - c.cd_gt_cr : c.cd_nn - c.cd_gt) * 1000);
+
     const pts: { cov: number; maeFus: number; maeNn: number }[] = [];
     for (let cov = 20; cov <= 100; cov += 5) {
       const k = Math.max(2, Math.round((cov / 100) * sorted.length));
       let sf = 0, sn = 0;
       for (let i = 0; i < k; i++) {
-        const c = sorted[i]!;
-        sf += Math.abs(c.cd_fus - c.cd_gt) * 1000;
-        sn += Math.abs(c.cd_nn - c.cd_gt) * 1000;
+        sf += getErrFus(sorted[i]!);
+        sn += getErrNn(sorted[i]!);
       }
       pts.push({ cov, maeFus: sf / k, maeNn: sn / k });
     }
-    return pts;
-  }, [benchmark.test_cars]);
 
-  const activePoint = useMemo(() => {
-    const sorted = [...benchmark.test_cars].sort((a, b) => a.ood_u - b.ood_u);
-    const k = Math.max(2, Math.round((coveragePct / 100) * sorted.length));
-    let sf = 0, sn = 0;
-    for (let i = 0; i < k; i++) {
-      const c = sorted[i]!;
-      sf += Math.abs(c.cd_fus - c.cd_gt) * 1000;
-      sn += Math.abs(c.cd_nn - c.cd_gt) * 1000;
+    const kAct = Math.max(2, Math.round((coveragePct / 100) * sorted.length));
+    let sActF = 0, sActN = 0;
+    for (let i = 0; i < kAct; i++) {
+      sActF += getErrFus(sorted[i]!);
+      sActN += getErrNn(sorted[i]!);
     }
-    const cutoffU = sorted[k - 1]?.ood_u ?? 0;
-    return { k, maeFus: sf / k, maeNn: sn / k, cutoffU };
-  }, [benchmark.test_cars, coveragePct]);
+    const cutoffU = sorted[kAct - 1]?.ood_u ?? 0;
+
+    const k50 = Math.round(0.5 * sorted.length);
+    let s50 = 0, s100 = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const e = getErrFus(sorted[i]!);
+      s100 += e;
+      if (i < k50) s50 += e;
+    }
+
+    // Exact Spearman(ood_u, |err_fused|) on the 50 test cars (honest headline Fused UQ calibration)
+    const rank = (arr: number[]) => {
+      const idx = arr.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+      const r = new Array<number>(arr.length);
+      for (let i = 0; i < idx.length; ) {
+        let j = i;
+        while (j + 1 < idx.length && idx[j + 1]!.v === idx[i]!.v) j++;
+        const avg = 0.5 * (i + j) + 1;
+        for (let t = i; t <= j; t++) r[idx[t]!.i] = avg;
+        i = j + 1;
+      }
+      return r;
+    };
+    const uArr = sorted.map((c) => c.ood_u);
+    const eArr = sorted.map((c) => getErrFus(c));
+    const ru = rank(uArr);
+    const re = rank(eArr);
+    const n = sorted.length;
+    const mu = ru.reduce((s, x) => s + x, 0) / n;
+    const me = re.reduce((s, x) => s + x, 0) / n;
+    let num = 0, du = 0, de = 0;
+    for (let i = 0; i < n; i++) {
+      const a = ru[i]! - mu;
+      const b = re[i]! - me;
+      num += a * b;
+      du += a * a;
+      de += b * b;
+    }
+
+    return {
+      curvePoints: pts,
+      activePoint: { k: kAct, maeFus: sActF / kAct, maeNn: sActN / kAct, cutoffU },
+      fullMaeFus: s100 / n,
+      abstain50Fus: s50 / k50,
+      fusedUqCorr: num / Math.sqrt(du * de + 1e-12),
+    };
+  }, [benchmark.test_cars, coveragePct, useConstRef]);
 
   const W = 540, H = 260, PL = 52, PR = 20, PT = 16, PB = 38;
   const maxY = 14.0, minY = 5.0;
@@ -83,24 +133,26 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
           <span className="kpi-big mono good">
             {(benchmark.ood_splits.find((s) => s.name === 'high_drag')?.auroc ?? 0).toFixed(4)}
           </span>
-          <span className="kpi-sub mono">n = 23 real OOD cars</span>
+          <span className="kpi-sub mono">n = 23 held-out (11 val + 12 test)</span>
         </div>
         <div className="kpi-cell">
           <span className="kpi-label mono">Geometry AUROC</span>
           <span className="kpi-big mono">
             {(benchmark.ood_splits.find((s) => s.name === 'geometry')?.auroc ?? 0).toFixed(4)}
           </span>
-          <span className="kpi-sub mono">n = 16 real OOD cars</span>
+          <span className="kpi-sub mono">n = 16 held-out (8 val + 8 test)</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-label mono">Abstain @50% MAE</span>
-          <span className="kpi-big mono good">{benchmark.summary.fused.abstain50.toFixed(2)} ct</span>
-          <span className="kpi-sub mono">from {benchmark.summary.fused.cd_mae.toFixed(2)} ct full</span>
+          <span className="kpi-label mono">Abstain @50% ({useConstRef ? 'ConstRef' : 'VarRef'})</span>
+          <span className="kpi-big mono good">{abstain50Fus.toFixed(2)} ct</span>
+          <span className="kpi-sub mono">from {fullMaeFus.toFixed(2)} ct full (n = 50 test)</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-label mono">PureNN UQ Corr</span>
-          <span className="kpi-big mono">+{benchmark.summary.pure_nn.corr_u_e.toFixed(3)}</span>
-          <span className="kpi-sub mono">Spearman(u, |error|)</span>
+          <span className="kpi-label mono">Fused UQ Corr ({useConstRef ? 'ConstRef' : 'VarRef'})</span>
+          <span className="kpi-big mono">{fusedUqCorr >= 0 ? '+' : ''}{fusedUqCorr.toFixed(3)}</span>
+          <span className="kpi-sub mono">
+            Spearman(ood_u, |err|) · PureNN +{benchmark.summary.pure_nn.corr_u_e.toFixed(3)}
+          </span>
         </div>
       </div>
 
@@ -110,7 +162,11 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
           <div className="lux-panel-head">
             <div>
               <h3 className="lux-panel-title display">Selective Abstention Risk–Coverage</h3>
-              <p className="lux-panel-sub">Route only high-uncertainty cars to full OpenFOAM HRLES</p>
+              <p className="lux-panel-sub">Route only high-uncertainty test cars (n = 50) to full OpenFOAM HRLES</p>
+            </div>
+            <div className="mini-toggle">
+              <button type="button" className={useConstRef ? 'active' : ''} onClick={() => setUseConstRef(true)}>ConstRef</button>
+              <button type="button" className={!useConstRef ? 'active' : ''} onClick={() => setUseConstRef(false)}>VarRef</button>
             </div>
           </div>
 
@@ -161,13 +217,13 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
           </div>
         </article>
 
-        {/* Right: 4 OOD Test-Set Intersections */}
+        {/* Right: 4 OOD Held-Out Pool Intersections */}
         <article className="lux-panel">
           <div className="lux-panel-head">
             <div>
-              <h3 className="lux-panel-title display">4 DrivAerML OOD Test-Set Intersections</h3>
+              <h3 className="lux-panel-title display">4 DrivAerML OOD Held-Out Intersections</h3>
               <p className="lux-panel-sub">
-                Overlapping intersections of the 4 official DrivAerML OOD split definitions (97 test cars each in full corpus) with our 50-car super_scarce test set — select any chip to inspect in 3D
+                Intersections of the 4 official DrivAerML OOD split definitions (97 test cars each) with our 84-car held-out val + test pool (0 train cars; 34 val + 50 test) — select any chip to inspect in 3D
               </p>
             </div>
           </div>
@@ -175,6 +231,8 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
           <div className="ood-ledger">
             {benchmark.ood_splits.map((sp) => {
               const info = SPLIT_META[sp.name] ?? { title: sp.name, physics: '' };
+              const nVal = sp.runs.filter((rid) => splitLookup.get(rid) === 'val').length;
+              const nTest = sp.runs.filter((rid) => splitLookup.get(rid) === 'test').length;
               return (
                 <div key={sp.name} className="ood-row">
                   <div className="ood-row-top">
@@ -188,7 +246,7 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
                     </div>
                   </div>
                   <div className="ood-metrics mono">
-                    <span>n = {sp.n}</span>
+                    <span>n = {sp.n} ({nVal} val + {nTest} test · 0 train)</span>
                     <span>MAE <strong>{sp.cd_mae.toFixed(2)} ct</strong></span>
                     <span>Spearman <strong>{sp.cd_spearman.toFixed(3)}</strong></span>
                     <span>@50% {sp.abstain50.toFixed(2)} ct</span>
