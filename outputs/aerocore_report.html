@@ -1,0 +1,234 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>AeroCore-C | F1 Aerodynamic Neural Operator &amp; FIA 2028 Telemetry Report</title>
+<style>
+body{font-family:'Segoe UI',system-ui,sans-serif;background:#090d14;color:#e2e8f0;margin:0;padding:28px;line-height:1.5}
+.wrap{max-width:1180px;margin:0 auto}
+h1{margin:0 0 6px;font-size:26px;color:#f8fafc;letter-spacing:-0.3px}
+h2{margin:28px 0 12px;font-size:17px;color:#38bdf8;border-bottom:1px solid #1e293b;padding-bottom:6px}
+.sub{color:#94a3b8;font-size:13.5px;margin-bottom:18px}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.badge{background:#111827;border:1px solid #263548;color:#cbd5e1;padding:5px 11px;border-radius:999px;font-size:12px}
+.badge.ok{border-color:#15803d;color:#86efac;background:#052e16}
+.badge.fia{border-color:#b91c1c;color:#fca5a5;background:#2b0d12}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:14px 0}
+.card{background:#0e131b;border:1px solid #243042;border-radius:10px;padding:15px}
+.k{font-size:11.5px;text-transform:uppercase;color:#94a3b8;letter-spacing:0.6px}
+.v{font-size:22px;font-weight:700;color:#f8fafc;margin-top:4px}
+.note{font-size:12px;color:#94a3b8;margin-top:4px}
+table{width:100%;border-collapse:collapse;background:#0e131b;border:1px solid #243042;border-radius:8px;overflow:hidden;font-size:12.8px}
+th,td{padding:9px 10px;border-bottom:1px solid #1e293b;text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{background:#131b26;color:#93c5fd;font-weight:600}
+.toet{background:#0f172a;border-left:4px solid #38bdf8;padding:16px 18px;border-radius:6px;margin:14px 0}
+.flex2{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+</style></head><body><div class="wrap">
+<h1>AeroCore-C: Bare-C / CUDA C Aerodynamic Neural Operator &amp; Adjoint Report</h1>
+<div class="sub">100% Bare ISO C11 + CUDA C (sm_89, cuBLAS, cuSOLVER, NVML) &bull; Zero Python &bull; Zero Docker &bull; Native Windows HPC Engine</div>
+<div class="badges">
+<span class="badge fia">FIA 2028+ RDAD Compliant: Article F4.7.5a(v) &amp; F4.10.8 (125 kW TTDP)</span>
+<span class="badge ok">GPU: NVIDIA GeForce RTX 4060 Ti</span>
+<span class="badge">GeoTransolver-C: 126055 Params | 68.26 MB VRAM</span>
+<span class="badge">Data Provenance: 95 Streamed Real DrivAerML VTP / 95 Total Split Runs (Real DrivAerML Force/CAD Tables)</span>
+<span class="badge">Split: super_scarce | Seed: 42 | Points/Car: 4096</span>
+</div>
+<div class="grid">
+<div class="card"><div class="k">ID Test Drag MAE</div><div class="v">8.61 cts</div><div class="note">P95: 19.54 cts | Spearman: 0.8711 | R&sup2;: 0.6623</div></div>
+<div class="card"><div class="k">ID Lift &amp; Balance MAE</div><div class="v">4.06 pts</div><div class="note">Front Clf: 3.86 pts | Rear Clr: 3.09 pts</div></div>
+<div class="card"><div class="k">Live NVML Inference Speed</div><div class="v">1.30 ms/car</div><div class="note">37.6 W live | 48.9 mJ/car | 73587987 cars/kWh</div></div>
+<div class="card"><div class="k">FIA 2028 125 kW TTDP Pool</div><div class="v">8.96% Cap</div><div class="note">16&times; 700W GPUs = 11.2 kW (&ge;1.098&times; CFD break-even)</div></div>
+</div>
+<h2>1. Willem Toet Engineering Summary &amp; FIA Article F4.7.5a(v) Single-RADG Adjoint Morph</h2>
+<div class="toet">
+<p><strong>Hypothesis &amp; Baseline ID:</strong> Differentiating the trained GeoTransolver-C neural operator w.r.t. surface coordinates on a single baseline geometry (<code>run_11</code>, objective=<code>drag_min</code>) identifies high-sensitivity drag regions and produces a smooth, symmetry-preserving constrained morph (&le;&plusmn;5.0 mm) that lowers predicted drag with <strong>0 extra RADGs burned</strong> (exempt under 2028+ FIA Article F4.7.5a(v)).</p>
+<p><strong>Explicit Geometry Diff (Added vs. Removed Surface):</strong> +1621 outward-added patches (max +1.66 mm) vs. &minus;1501 inward-removed patches (max &minus;2.00 mm); RMS displacement 0.44 mm; net enclosed volume delta +0.88 L; ground clearance floor strictly locked.</p>
+<p><strong>Quantified Baseline-vs-Morphed Deltas:</strong> &Delta;C<sub>D</sub> = <strong>-1.67 drag counts</strong> (0.2752 &rarr; 0.2735) &bull; &Delta;C<sub>L</sub> = <strong>-0.09 pts</strong> (0.0124 &rarr; 0.0115) &bull; &Delta;Front Balance = -31.63% &bull; Exact 1st-order Taylor check: predicted &Delta;J = -0.00174 vs. actual &Delta;J = -0.00167.</p>
+<p><strong>Recommended Next Verification Step:</strong> Export <code>adjoint_morph_run_11.vtp</code> into ParaView to inspect the normal sensitivity contour (<code>Adjoint_Sens_Normal</code>) and verify the single morphed surface with one deterministic high-fidelity OpenFOAM HRLES solve (consuming 1 RADG for sign-off rather than burning 300 RADGs on surrogate screening).</p>
+</div>
+<h2>2. Official DrivAerML Scarce-Data &amp; Four-Split OOD Uncertainty Benchmarks</h2>
+<div class="flex2"><div>
+<svg viewBox="0 0 760 300" width="100%" style="max-width:760px;background:#0e131b;border-radius:10px;border:1px solid #243042">
+<text x="62" y="20" fill="#e2e8f0" font-size="13" font-weight="600">Drag-Count MAE Across Official ID &amp; OOD Splits (All vs. Confident 80% / 50% Abstention)</text>
+<line x1="62" y1="236.0" x2="736" y2="236.0" stroke="#1f2937" stroke-width="1"/>
+<text x="56" y="239.0" fill="#94a3b8" font-size="10" text-anchor="end">0.0 ct</text>
+<line x1="62" y1="185.0" x2="736" y2="185.0" stroke="#1f2937" stroke-width="1"/>
+<text x="56" y="188.0" fill="#94a3b8" font-size="10" text-anchor="end">3.6 ct</text>
+<line x1="62" y1="134.0" x2="736" y2="134.0" stroke="#1f2937" stroke-width="1"/>
+<text x="56" y="137.0" fill="#94a3b8" font-size="10" text-anchor="end">7.3 ct</text>
+<line x1="62" y1="83.0" x2="736" y2="83.0" stroke="#1f2937" stroke-width="1"/>
+<text x="56" y="86.0" fill="#94a3b8" font-size="10" text-anchor="end">10.9 ct</text>
+<line x1="62" y1="32.0" x2="736" y2="32.0" stroke="#1f2937" stroke-width="1"/>
+<text x="56" y="35.0" fill="#94a3b8" font-size="10" text-anchor="end">14.5 ct</text>
+<line x1="62" y1="214.9" x2="736" y2="214.9" stroke="#f59e0b" stroke-dasharray="5,4" stroke-width="1.4"/>
+<text x="732" y="211.9" fill="#fbbf24" font-size="9.5" text-anchor="end">DrivAerML HRLES Noise Floor (±1.5 ct)</text>
+<line x1="62" y1="229.0" x2="736" y2="229.0" stroke="#22c55e" stroke-dasharray="3,3" stroke-width="1.3"/>
+<rect x="78.1" y="115.2" width="24.7" height="120.8" rx="2" fill="#38bdf8"/>
+<text x="90.5" y="111.2" fill="#f8fafc" font-size="9.5" text-anchor="middle">8.61</text>
+<rect x="104.8" y="127.0" width="24.7" height="109.0" rx="2" fill="#a78bfa"/>
+<rect x="131.5" y="134.6" width="24.7" height="101.4" rx="2" fill="#34d399"/>
+<text x="118.2" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">super_scarce_ID_GeoTransolver+GP</text>
+<text x="118.2" y="266" fill="#38bdf8" font-size="9.5" text-anchor="middle">ID Baseline</text>
+<rect x="190.4" y="66.0" width="24.7" height="170.0" rx="2" fill="#ef4444"/>
+<text x="202.8" y="62.0" fill="#f8fafc" font-size="9.5" text-anchor="middle">12.11</text>
+<rect x="217.1" y="106.8" width="24.7" height="129.2" rx="2" fill="#a78bfa"/>
+<rect x="243.9" y="134.2" width="24.7" height="101.8" rx="2" fill="#34d399"/>
+<text x="230.5" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">super_scarce_ID_PureNN</text>
+<text x="230.5" y="266" fill="#38bdf8" font-size="9.5" text-anchor="middle">ID Baseline</text>
+<rect x="302.8" y="102.1" width="24.7" height="133.9" rx="2" fill="#ef4444"/>
+<text x="315.1" y="98.1" fill="#f8fafc" font-size="9.5" text-anchor="middle">9.54</text>
+<rect x="329.5" y="102.9" width="24.7" height="133.1" rx="2" fill="#a78bfa"/>
+<rect x="356.2" y="102.9" width="24.7" height="133.1" rx="2" fill="#34d399"/>
+<text x="342.8" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">geometry</text>
+<text x="342.8" y="266" fill="#94a3b8" font-size="9.5" text-anchor="middle">AUROC 0.836</text>
+<rect x="415.1" y="88.9" width="24.7" height="147.1" rx="2" fill="#ef4444"/>
+<text x="427.5" y="84.9" fill="#f8fafc" font-size="9.5" text-anchor="middle">10.48</text>
+<rect x="441.8" y="97.3" width="24.7" height="138.7" rx="2" fill="#a78bfa"/>
+<rect x="468.5" y="108.6" width="24.7" height="127.4" rx="2" fill="#34d399"/>
+<text x="455.2" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">high_drag</text>
+<text x="455.2" y="266" fill="#94a3b8" font-size="9.5" text-anchor="middle">AUROC 0.932</text>
+<rect x="527.4" y="151.1" width="24.7" height="84.9" rx="2" fill="#ef4444"/>
+<text x="539.8" y="147.1" fill="#f8fafc" font-size="9.5" text-anchor="middle">6.05</text>
+<rect x="554.1" y="157.7" width="24.7" height="78.3" rx="2" fill="#a78bfa"/>
+<rect x="580.9" y="160.9" width="24.7" height="75.1" rx="2" fill="#34d399"/>
+<text x="567.5" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">low_drag</text>
+<text x="567.5" y="266" fill="#94a3b8" font-size="9.5" text-anchor="middle">AUROC 0.727</text>
+<rect x="639.8" y="176.6" width="24.7" height="59.4" rx="2" fill="#ef4444"/>
+<text x="652.1" y="172.6" fill="#f8fafc" font-size="9.5" text-anchor="middle">4.23</text>
+<rect x="666.5" y="178.3" width="24.7" height="57.7" rx="2" fill="#a78bfa"/>
+<rect x="693.2" y="163.0" width="24.7" height="73.0" rx="2" fill="#34d399"/>
+<text x="679.8" y="252" fill="#cbd5e1" font-size="10.5" text-anchor="middle">rear_separation</text>
+<text x="679.8" y="266" fill="#94a3b8" font-size="9.5" text-anchor="middle">AUROC 0.654</text>
+<rect x="62" y="277" width="10" height="10" fill="#38bdf8"/><text x="76" y="286" fill="#cbd5e1" font-size="10">ID All (100%)</text><rect x="170" y="277" width="10" height="10" fill="#ef4444"/><text x="184" y="286" fill="#cbd5e1" font-size="10">OOD All (100%)</text><rect x="290" y="277" width="10" height="10" fill="#a78bfa"/><text x="304" y="286" fill="#cbd5e1" font-size="10">GP Abstain @80%</text><rect x="420" y="277" width="10" height="10" fill="#34d399"/><text x="434" y="286" fill="#cbd5e1" font-size="10">GP Abstain @50%</text>
+</svg>
+</div><div>
+<svg viewBox="0 0 440 320" width="100%" style="max-width:440px;background:#0e131b;border-radius:10px;border:1px solid #243042">
+<text x="56" y="20" fill="#e2e8f0" font-size="12.5" font-weight="600">Predicted vs. True Cd (Blue=ID, Red=OOD)</text>
+<line x1="56" y1="276" x2="420" y2="30" stroke="#475569" stroke-dasharray="4,4" stroke-width="1.2"/>
+<circle cx="356.1" cy="124.7" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="157.8" cy="185.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="311.0" cy="96.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="203.8" cy="137.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="158.1" cy="256.4" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="201.0" cy="201.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="402.8" cy="44.5" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="193.5" cy="208.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="189.6" cy="210.3" r="6.9" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="219.5" cy="143.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="286.3" cy="97.5" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="85.8" cy="241.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="255.9" cy="112.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="258.4" cy="156.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="223.5" cy="205.4" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="152.4" cy="215.7" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="327.0" cy="159.1" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="223.9" cy="129.5" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="195.4" cy="145.4" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="139.2" cy="233.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="244.8" cy="123.1" r="6.7" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="183.0" cy="232.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="184.9" cy="161.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="207.0" cy="190.1" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="198.0" cy="177.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="163.6" cy="183.1" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="274.5" cy="131.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="215.6" cy="157.9" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="128.8" cy="216.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="374.0" cy="66.6" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="341.0" cy="41.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="232.3" cy="160.0" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="186.4" cy="184.1" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="95.4" cy="264.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="254.0" cy="123.8" r="6.4" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="251.6" cy="131.9" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="202.4" cy="194.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="271.0" cy="129.0" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="222.2" cy="195.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="215.9" cy="146.3" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="235.3" cy="133.4" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="161.9" cy="212.8" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="294.5" cy="94.5" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="185.9" cy="137.5" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="217.2" cy="177.7" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="193.1" cy="159.4" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="161.2" cy="208.0" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="298.3" cy="95.4" r="6.5" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="284.7" cy="82.2" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="153.8" cy="227.0" r="7.1" fill="#38bdf8" fill-opacity="0.78"/>
+<circle cx="356.1" cy="115.2" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="402.8" cy="74.6" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="223.5" cy="201.4" r="5.0" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="327.0" cy="157.7" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="171.9" cy="181.7" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="374.0" cy="86.6" r="4.9" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="152.7" cy="224.7" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="341.0" cy="93.7" r="5.0" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="225.7" cy="173.0" r="5.0" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="186.4" cy="170.8" r="5.0" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="172.0" cy="174.8" r="4.7" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="302.0" cy="119.9" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="193.9" cy="160.2" r="4.9" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="135.8" cy="211.3" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="161.9" cy="200.9" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="209.8" cy="215.4" r="5.0" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="356.1" cy="131.6" r="5.5" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="311.0" cy="149.7" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="281.2" cy="126.9" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="402.8" cy="88.0" r="5.8" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="291.9" cy="143.6" r="5.9" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="286.3" cy="133.7" r="5.3" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="281.0" cy="140.9" r="5.3" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="327.0" cy="176.3" r="5.5" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="274.5" cy="139.0" r="5.5" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="374.0" cy="114.0" r="5.6" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="281.7" cy="157.5" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="295.9" cy="125.9" r="5.4" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="341.0" cy="112.4" r="5.5" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="298.8" cy="114.6" r="5.3" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="319.2" cy="122.5" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="302.0" cy="131.9" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="271.0" cy="148.9" r="4.9" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="268.6" cy="145.2" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="294.5" cy="154.2" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="278.5" cy="142.6" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="298.3" cy="129.8" r="5.2" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="284.7" cy="125.6" r="5.6" fill="#f87171" fill-opacity="0.78"/>
+<circle cx="293.4" cy="133.3" r="5.1" fill="#f87171" fill-opacity="0.78"/>
+<text x="56" y="306" fill="#94a3b8" font-size="10">0.236</text>
+<text x="420" y="306" fill="#94a3b8" font-size="10" text-anchor="end">0.333 (True Cd)</text>
+</svg>
+</div></div>
+<table style="margin-top:16px">
+<thead><tr><th>Split</th><th>N</th><th>Cd MAE (ct)</th><th>Cd P95 (ct)</th><th>Cd Spearman</th><th>Cd R&sup2;</th><th>Cl MAE (pt)</th><th>Clf / Clr (pt)</th><th>Cp L2 (%)</th><th>u_OOD (ct)</th><th>Abstain @80%</th><th>Abstain @50%</th><th>OOD AUROC</th></tr></thead><tbody>
+<tr><td><strong>super_scarce_ID_GeoTransolver+GP</strong></td><td>50</td><td>8.61</td><td>19.54</td><td>0.8711</td><td>0.6623</td><td>4.06</td><td>3.86 / 3.09</td><td>24.79%</td><td>14.29</td><td>7.77</td><td>7.23</td><td>ID Base</td></tr>
+<tr><td><strong>super_scarce_ID_PureNN</strong></td><td>50</td><td>12.11</td><td>31.59</td><td>0.6992</td><td>0.2028</td><td>6.05</td><td>3.57 / 4.17</td><td>24.79%</td><td>14.29</td><td>9.20</td><td>7.25</td><td>ID Base</td></tr>
+<tr><td><strong>geometry</strong></td><td>16</td><td>9.54</td><td>17.14</td><td>0.8471</td><td>0.7553</td><td>6.97</td><td>4.84 / 4.31</td><td>26.21%</td><td>9.68</td><td>9.48</td><td>9.49</td><td>0.8359</td></tr>
+<tr><td><strong>high_drag</strong></td><td>23</td><td>10.48</td><td>20.93</td><td>0.4891</td><td>-1.0960</td><td>5.03</td><td>3.60 / 3.41</td><td>25.37%</td><td>10.94</td><td>9.89</td><td>9.08</td><td>0.9317</td></tr>
+<tr><td><strong>low_drag</strong></td><td>12</td><td>6.05</td><td>11.60</td><td>0.5175</td><td>-0.3271</td><td>4.95</td><td>3.20 / 3.54</td><td>25.06%</td><td>12.26</td><td>5.58</td><td>5.35</td><td>0.7273</td></tr>
+<tr><td><strong>rear_separation</strong></td><td>10</td><td>4.23</td><td>8.09</td><td>0.8788</td><td>0.7593</td><td>7.24</td><td>4.36 / 5.25</td><td>25.27%</td><td>11.57</td><td>4.11</td><td>5.20</td><td>0.6538</td></tr>
+</tbody></table>
+<h2>3. Strict 3D Mesh-Only Comparison vs. Published DrivAerML Benchmarks (Zero CAD CSV Inputs)</h2>
+<table><thead><tr><th>Model / Method</th><th>Training &amp; Eval Regime</th><th>Runtime Stack</th><th>Cd MAE (drag counts)</th><th>Cd R&sup2;</th><th>OOD UQ &amp; Adjoint</th></tr></thead><tbody>
+<tr><td>Published Scratch Baseline (AutoCFD5 / PDF p.16)</td><td>Super Scarce (11 Train / 50 Test)</td><td>Python / PyTorch GPU</td><td>9.41 ct</td><td>0.857</td><td>None</td></tr>
+<tr><td>Published Pre-Trained LPM Fine-Tuned (PhysicsX 72k)</td><td>Super Scarce (11 Train / 50 Test)</td><td>Python / PyTorch Cluster</td><td>5.26 ct</td><td>0.957</td><td>None</td></tr>
+<tr><td>Published Scratch Baseline (AutoCFD5 / PDF p.16)</td><td>Scarce (67 Train / 50 Test)</td><td>Python / PyTorch GPU</td><td>4.24 ct</td><td>0.967</td><td>None</td></tr>
+<tr style="background:#0c2338"><td><strong>AeroCore-C Pure GeoTransolver-C (Mesh-Only NN)</strong></td><td><strong>super_scarce (95 Real VTPs, n_test=50)</strong></td><td><strong>100% Bare C11 + CUDA C (1.30 ms/car)</strong></td><td><strong>12.11 ct</strong></td><td><strong>0.2028</strong></td><td><strong>Exact CUDA F4.7.5a(v) Adjoint</strong></td></tr>
+<tr style="background:#092a22"><td><strong>AeroCore-C GeoTransolver-C + Mesh-Only Universal GP</strong></td><td><strong>super_scarce (95 Real VTPs, n_test=50)</strong></td><td><strong>100% Bare C11 + CUDA C + cuSOLVER</strong></td><td><strong>8.61 ct</strong></td><td><strong>0.6623</strong></td><td><strong>R&amp;W Eq. 2.41 OOD + Adjoint</strong></td></tr>
+</tbody></table>
+<h2>4. Bare-CUDA GeoTransolver-C v2 Convergence &amp; Hardware Efficiency</h2>
+<svg viewBox="0 0 760 240" width="100%" style="max-width:760px;background:#0e131b;border-radius:10px;border:1px solid #243042">
+<text x="62" y="20" fill="#e2e8f0" font-size="13" font-weight="600">GeoTransolver-C CUDA Training Curve (Validation Drag-Count MAE)</text>
+<line x1="62" y1="204.0" x2="736" y2="204.0" stroke="#1f2937"/>
+<text x="56" y="207.0" fill="#94a3b8" font-size="10" text-anchor="end">0.0 ct</text>
+<line x1="62" y1="160.5" x2="736" y2="160.5" stroke="#1f2937"/>
+<text x="56" y="163.5" fill="#94a3b8" font-size="10" text-anchor="end">56.1 ct</text>
+<line x1="62" y1="117.0" x2="736" y2="117.0" stroke="#1f2937"/>
+<text x="56" y="120.0" fill="#94a3b8" font-size="10" text-anchor="end">112.1 ct</text>
+<line x1="62" y1="73.5" x2="736" y2="73.5" stroke="#1f2937"/>
+<text x="56" y="76.5" fill="#94a3b8" font-size="10" text-anchor="end">168.2 ct</text>
+<line x1="62" y1="30.0" x2="736" y2="30.0" stroke="#1f2937"/>
+<text x="56" y="33.0" fill="#94a3b8" font-size="10" text-anchor="end">224.3 ct</text>
+<polyline fill="none" stroke="#38bdf8" stroke-width="2.2" points="62.0,45.8 63.7,183.8 65.4,131.8 67.1,183.7 68.8,168.2 70.4,193.0 72.1,194.8 73.8,164.6 75.5,188.4 77.2,172.0 78.9,193.5 80.6,190.6 82.3,179.3 84.0,187.2 85.6,176.8 87.3,162.9 89.0,190.3 90.7,190.8 92.4,185.6 94.1,183.2 95.8,173.0 97.5,168.7 99.2,192.1 100.9,165.6 102.5,193.9 104.2,186.8 105.9,189.6 107.6,192.3 109.3,192.7 111.0,183.3 112.7,186.0 114.4,190.7 116.1,184.2 117.7,181.0 119.4,194.2 121.1,192.8 122.8,185.7 124.5,194.8 126.2,182.9 127.9,189.7 129.6,193.3 131.3,180.6 132.9,187.0 134.6,190.0 136.3,193.8 138.0,188.4 139.7,194.5 141.4,193.7 143.1,191.7 144.8,188.0 146.5,189.6 148.2,163.3 149.8,190.6 151.5,182.6 153.2,182.9 154.9,193.7 156.6,193.3 158.3,192.7 160.0,191.8 161.7,192.5 163.4,188.7 165.0,167.8 166.7,163.0 168.4,153.6 170.1,195.7 171.8,192.9 173.5,194.9 175.2,184.8 176.9,182.1 178.6,193.0 180.2,193.8 181.9,177.3 183.6,183.7 185.3,173.1 187.0,187.2 188.7,167.6 190.4,180.2 192.1,168.9 193.8,194.0 195.4,175.4 197.1,194.1 198.8,192.2 200.5,184.9 202.2,190.5 203.9,195.0 205.6,176.6 207.3,193.8 209.0,193.9 210.7,179.8 212.3,183.1 214.0,191.1 215.7,188.4 217.4,193.7 219.1,162.4 220.8,170.8 222.5,186.4 224.2,193.0 225.9,181.3 227.5,193.7 229.2,173.0 230.9,194.1 232.6,178.3 234.3,194.0 236.0,193.2 237.7,181.5 239.4,192.3 241.1,193.9 242.7,192.2 244.4,190.3 246.1,186.7 247.8,186.2 249.5,188.5 251.2,188.5 252.9,192.9 254.6,193.5 256.3,182.8 257.9,181.7 259.6,190.9 261.3,193.3 263.0,183.6 264.7,186.5 266.4,193.4 268.1,183.4 269.8,189.7 271.5,186.0 273.2,188.5 274.8,193.8 276.5,183.6 278.2,187.3 279.9,192.1 281.6,173.7 283.3,190.8 285.0,184.2 286.7,194.6 288.4,182.0 290.0,193.0 291.7,177.4 293.4,194.7 295.1,177.7 296.8,188.4 298.5,194.5 300.2,178.0 301.9,194.4 303.6,186.0 305.2,193.9 306.9,183.3 308.6,193.5 310.3,177.5 312.0,193.3 313.7,190.0 315.4,190.0 317.1,183.4 318.8,194.9 320.5,185.8 322.1,193.9 323.8,189.5 325.5,184.4 327.2,191.9 328.9,176.7 330.6,185.8 332.3,173.2 334.0,174.9 335.7,195.2 337.3,160.7 339.0,191.2 340.7,194.1 342.4,176.0 344.1,194.7 345.8,181.2 347.5,187.6 349.2,193.7 350.9,186.4 352.5,188.1 354.2,186.7 355.9,193.8 357.6,191.3 359.3,183.3 361.0,194.5 362.7,189.2 364.4,193.3 366.1,187.0 367.7,192.9 369.4,187.4 371.1,179.1 372.8,194.0 374.5,174.1 376.2,188.6 377.9,191.8 379.6,183.1 381.3,187.4 383.0,189.6 384.6,182.8 386.3,194.3 388.0,170.6 389.7,194.2 391.4,176.7 393.1,193.6 394.8,185.1 396.5,193.4 398.2,188.4 399.8,191.1 401.5,193.7 403.2,187.6 404.9,192.0 406.6,190.4 408.3,190.3 410.0,193.2 411.7,189.3 413.4,184.9 415.0,193.7 416.7,188.3 418.4,186.9 420.1,193.4 421.8,191.7 423.5,188.4 425.2,189.5 426.9,192.2 428.6,189.1 430.3,188.7 431.9,192.8 433.6,188.0 435.3,192.5 437.0,184.9 438.7,193.1 440.4,182.8 442.1,187.6 443.8,177.0 445.5,184.1 447.1,191.8 448.8,172.8 450.5,193.4 452.2,193.9 453.9,181.5 455.6,191.0 457.3,179.5 459.0,188.4 460.7,194.1 462.3,178.3 464.0,195.2 465.7,190.1 467.4,190.1 469.1,193.4 470.8,186.8 472.5,193.0 474.2,185.4 475.9,193.3 477.5,189.8 479.2,192.2 480.9,189.1 482.6,194.0 484.3,167.9 486.0,190.1 487.7,192.3 489.4,183.0 491.1,192.2 492.8,187.8 494.4,193.8 496.1,188.2 497.8,193.8 499.5,188.0 501.2,193.8 502.9,189.0 504.6,191.2 506.3,191.7 508.0,188.4 509.6,190.7 511.3,192.9 513.0,191.4 514.7,191.3 516.4,191.8 518.1,187.7 519.8,192.5 521.5,192.2 523.2,189.3 524.8,193.6 526.5,188.4 528.2,192.2 529.9,189.5 531.6,190.3 533.3,193.7 535.0,189.1 536.7,192.2 538.4,187.9 540.1,192.6 541.7,190.4 543.4,190.5 545.1,192.5 546.8,193.3 548.5,185.2 550.2,190.8 551.9,191.6 553.6,191.3 555.3,192.3 556.9,188.2 558.6,193.1 560.3,184.8 562.0,193.3 563.7,189.9 565.4,193.3 567.1,187.9 568.8,193.4 570.5,189.2 572.1,193.2 573.8,189.6 575.5,193.4 577.2,188.4 578.9,193.7 580.6,190.2 582.3,190.7 584.0,193.3 585.7,188.2 587.3,193.3 589.0,190.1 590.7,191.5 592.4,189.5 594.1,191.6 595.8,192.2 597.5,189.7 599.2,192.6 600.9,190.1 602.6,192.6 604.2,191.1 605.9,191.0 607.6,191.4 609.3,191.0 611.0,191.8 612.7,190.5 614.4,191.9 616.1,191.1 617.8,192.2 619.4,190.3 621.1,191.7 622.8,191.2 624.5,190.9 626.2,191.3 627.9,191.1 629.6,191.5 631.3,191.5 633.0,190.5 634.6,191.6 636.3,190.7 638.0,191.7 639.7,190.8 641.4,191.7 643.1,190.9 644.8,191.4 646.5,191.1 648.2,191.2 649.8,191.3 651.5,191.0 653.2,191.6 654.9,191.0 656.6,191.6 658.3,190.9 660.0,191.6 661.7,190.9 663.4,191.3 665.1,191.0 666.7,191.3 668.4,191.0 670.1,191.3 671.8,191.2 673.5,191.3 675.2,191.1 676.9,191.3 678.6,191.0 680.3,191.3 681.9,191.0 683.6,191.3 685.3,191.1 687.0,191.2 688.7,191.3 690.4,191.1 692.1,191.3 693.8,190.9 695.5,191.4 697.1,191.0 698.8,191.2 700.5,191.2 702.2,191.1 703.9,191.2 705.6,191.2 707.3,191.1 709.0,191.2 710.7,191.2 712.4,191.1 714.0,191.2 715.7,191.1 717.4,191.1 719.1,191.1 720.8,191.2 722.5,191.2 724.2,191.1 725.9,191.1 727.6,191.1 729.2,191.2 730.9,191.0 732.6,191.2 734.3,191.0 736.0,191.2 "/>
+<text x="62" y="228" fill="#94a3b8" font-size="10">Epoch 1</text>
+<text x="736" y="228" fill="#94a3b8" font-size="10" text-anchor="end">Epoch 400 (Best/End Val MAE: 16.53 ct)</text>
+</svg>
+<p class="note" style="margin-top:20px">Generated natively by <strong>AeroCore-C</strong> (pure ISO C11 + CUDA C sm_89). Zero Python runtime, zero Docker container overhead, zero C: drive data writes.</p>
+</div></body></html>

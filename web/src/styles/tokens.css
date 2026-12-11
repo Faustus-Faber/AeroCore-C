@@ -1,0 +1,163 @@
+/* AeroCore-C — 2026 Quiet Swiss Luxury Automotive Design System
+ * Inspired by 80k.ch (Ferr Studio, Awwwards Nominee) + Emil Kowalski apple-design + anti-ui-slop
+ * Matte Obsidian (#0E1110) default + Chalk Light toggle · Ivory pills (#F4F5F2) · Single Racing Crimson accent */
+
+:root,
+[data-theme='dark'] {
+  --font-display: 'Archivo', system-ui, -apple-system, sans-serif;
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* 80k.ch Matte Obsidian Studio Surfaces */
+  --bg-canvas: #0E1110;
+  --bg-surface: #141716;
+  --bg-elevated: #191D1B;
+  --bg-inset: #101312;
+  --bg-hover: rgba(244, 245, 242, 0.055);
+
+  /* Architectural Margin Rails & Hairline Rules */
+  --rail-line: rgba(255, 255, 255, 0.065);
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.22);
+
+  /* High-Craft Ivory & Metallic Slate Typography */
+  --ink-primary: #F4F5F2;
+  --ink-secondary: #A1A6A4;
+  --ink-tertiary: #727775;
+  --ink-inverse: #0E1110;
+
+  /* Solid Ivory Primary Pill + Single Racing Crimson Accent */
+  --pill-primary-bg: #F4F5F2;
+  --pill-primary-hover: #E5E7E2;
+  --pill-primary-ink: #0E1110;
+
+  --signal-accent: #C83226;
+  --signal-accent-hover: #DE3B2E;
+  --signal-accent-soft: rgba(200, 50, 38, 0.14);
+
+  --data-positive: #4EC4A5;
+  --data-positive-soft: rgba(78, 196, 165, 0.12);
+  --data-cobalt: #6DA3E8;
+  --data-amber: #D99B38;
+
+  /* Floating Command Bar Glass & Specular Top Catchlight */
+  --tunnel-bg: #0E1110;
+  --hud-bg: rgba(18, 21, 20, 0.84);
+  --hud-border: rgba(255, 255, 255, 0.11);
+  --hud-ink: #F4F5F2;
+  --hud-muted: #9BA09E;
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+[data-theme='light'] {
+  --bg-canvas: #F3F2EE;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FAF9F6;
+  --bg-inset: #EAE8E2;
+  --bg-hover: rgba(14, 17, 16, 0.045);
+
+  --rail-line: rgba(14, 17, 16, 0.085);
+  --border-hairline: rgba(14, 17, 16, 0.10);
+  --border-strong: rgba(14, 17, 16, 0.24);
+
+  --ink-primary: #0E1110;
+  --ink-secondary: #4B514E;
+  --ink-tertiary: #6C7370;
+  --ink-inverse: #F4F5F2;
+
+  --pill-primary-bg: #0E1110;
+  --pill-primary-hover: #222725;
+  --pill-primary-ink: #F4F5F2;
+
+  --signal-accent: #BD2B20;
+  --signal-accent-hover: #A12319;
+  --signal-accent-soft: rgba(189, 43, 32, 0.10);
+
+  --data-positive: #0F7661;
+  --data-positive-soft: rgba(15, 118, 97, 0.10);
+  --data-cobalt: #1E509E;
+  --data-amber: #B46309;
+
+  --tunnel-bg: #0E1110;
+  --hud-bg: rgba(18, 21, 20, 0.86);
+  --hud-border: rgba(255, 255, 255, 0.12);
+  --hud-ink: #F4F5F2;
+  --hud-muted: #9BA09E;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background: var(--bg-canvas);
+}
+
+html, body, #root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background-color 240ms ease, color 240ms ease;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.display {
+  font-family: var(--font-display);
+  letter-spacing: -0.032em;
+  line-height: 1.06;
+  font-optical-sizing: auto;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Apple-Design §1: Instant pointer-down physical scale response */
+button:not(:disabled):active {
+  transform: scale(0.972);
+  transition: transform 90ms ease-out;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--signal-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+  }
+}

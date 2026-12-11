@@ -1,0 +1,35 @@
+# Build & compiler artifacts
+build/
+*.exe
+*.obj
+*.o
+*.lib
+*.a
+*.pdb
+*.ilk
+*.exp
+
+# Local ML checkpoints & raw CFD surface datasets (stored on E:\ or generated locally)
+checkpoints/
+data/
+outputs/*.vtp
+*.f1surf
+*.vtp
+
+# Local npm cache & frontend build outputs
+.npm-cache/
+web/node_modules/
+web/dist/
+web/.vercel/
+
+# Keep web-ready 3D F1 assets, SDF, and verified pre-computed RTX 4060 Ti CUDA JSONs
+!web/public/models/f1-2026.glb
+!web/public/models/f1-2026.sdf.bin
+!web/public/data/*.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
