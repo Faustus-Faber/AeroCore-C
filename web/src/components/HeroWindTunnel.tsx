@@ -58,8 +58,8 @@ const CAMERA_VIEWS: { id: CameraPreset; label: string }[] = [
 ];
 
 const SMOKE_PRESETS: { id: SmokeRakePreset; label: string }[] = [
+  { id: 'full', label: 'Full Body (3D)' },
   { id: 'centerline', label: 'Vertical Comb' },
-  { id: 'full', label: 'Full Tunnel' },
   { id: 'vortices', label: 'Wing Vortices' },
   { id: 'underfloor', label: 'Underfloor' },
 ];
@@ -87,8 +87,8 @@ export function HeroWindTunnel({
 }: HeroWindTunnelProps) {
   const [fieldMode, setFieldMode] = useState<DisplayFieldMode>('livery');
   const [aeroMode, setAeroMode] = useState<AeroMode>('z_corner');
-  const [smokePreset, setSmokePreset] = useState<SmokeRakePreset>('centerline');
-  const [smokeStyle, setSmokeStyle] = useState<SmokeStyle>('glycol');
+  const [smokePreset, setSmokePreset] = useState<SmokeRakePreset>('full');
+  const [smokeStyle, setSmokeStyle] = useState<SmokeStyle>('velocity');
   const [rakeZ, setRakeZ] = useState<number>(0.0);
   const [showStreamlines, setShowStreamlines] = useState<boolean>(true);
   const [showPivPlane, setShowPivPlane] = useState<boolean>(false);
@@ -178,7 +178,7 @@ export function HeroWindTunnel({
           <p className="hero-sub">
             {isF1 ? (
               <>
-                Real 173k-tri 2026 FIA F1 chassis on a <strong>moving-belt rolling-road wind tunnel</strong> with 3D SDF glycol smoke, traversing PIV gantry &amp; Bare-C CUDA surface fields.
+                Real 173k-tri 2026 FIA F1 chassis in a <strong>full-body 3D SDF wind tunnel</strong> with velocity-colored vortex streamlines, no-penetration surface slip &amp; Bare-C CUDA fields.
               </>
             ) : (
               <>
@@ -452,23 +452,23 @@ export function HeroWindTunnel({
                   <div className="segmented-row" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                     <button
                       type="button"
-                      className={`seg-pill ${smokeStyle === 'glycol' ? 'active' : ''}`}
-                      onClick={() => {
-                        setSmokeStyle('glycol');
-                        setShowStreamlines(true);
-                      }}
-                    >
-                      Glycol Mist (Real)
-                    </button>
-                    <button
-                      type="button"
                       className={`seg-pill ${smokeStyle === 'velocity' ? 'active' : ''}`}
                       onClick={() => {
                         setSmokeStyle('velocity');
                         setShowStreamlines(true);
                       }}
                     >
-                      Velocity CFD Color
+                      CFD Velocity Color
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-pill ${smokeStyle === 'glycol' ? 'active' : ''}`}
+                      onClick={() => {
+                        setSmokeStyle('glycol');
+                        setShowStreamlines(true);
+                      }}
+                    >
+                      Glycol Mist
                     </button>
                   </div>
 

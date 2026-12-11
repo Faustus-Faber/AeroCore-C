@@ -310,8 +310,8 @@ function buildRealWindTunnelChamber(): {
   const sctx = screenCanvas.getContext('2d')!;
   sctx.fillStyle = '#0d1110';
   sctx.fillRect(0, 0, 256, 128);
-  sctx.strokeStyle = 'rgba(154, 174, 168, 0.48)';
-  sctx.lineWidth = 1.4;
+  sctx.strokeStyle = 'rgba(130, 146, 142, 0.28)';
+  sctx.lineWidth = 1.2;
   for (let gx = 0; gx <= 256; gx += 12) {
     sctx.beginPath();
     sctx.moveTo(gx, 0);
@@ -331,7 +331,7 @@ function buildRealWindTunnelChamber(): {
 
   const nozzleScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(tunnelHalfW * 2, tunnelH),
-    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0.78 }),
+    new THREE.MeshBasicMaterial({ map: screenTex, transparent: true, opacity: 0.56 }),
   );
   nozzleScreen.rotation.y = Math.PI / 2;
   nozzleScreen.position.set(-5.55, tunnelH * 0.5, 0);
@@ -429,7 +429,8 @@ export function WindTunnelCanvas({
 
     if (!sdf) return;
 
-    const ribbons = buildVolumetricSmokeRibbons(sdf, s.chassisMode, s.aeroMode, s.smokePreset, s.smokeStyle, s.rakeZ);
+    const isMobileNow = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
+    const ribbons = buildVolumetricSmokeRibbons(sdf, s.chassisMode, s.aeroMode, s.smokePreset, s.smokeStyle, s.rakeZ, isMobileNow);
     ribbons.group.visible = s.showStreamlines;
     scene.add(ribbons.group);
     smokeRibbonsRef.current = ribbons;
