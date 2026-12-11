@@ -161,12 +161,14 @@ export function OodView({ benchmark, onInspectCar }: OodViewProps) {
           </div>
         </article>
 
-        {/* Right: 4 Disjoint OOD Splits */}
+        {/* Right: 4 OOD Test-Set Intersections */}
         <article className="lux-panel">
           <div className="lux-panel-head">
             <div>
-              <h3 className="lux-panel-title display">4 Official Disjoint OOD Splits</h3>
-              <p className="lux-panel-sub">Select any OOD run chip to inspect live in 3D</p>
+              <h3 className="lux-panel-title display">4 DrivAerML OOD Test-Set Intersections</h3>
+              <p className="lux-panel-sub">
+                Overlapping intersections of the 4 official DrivAerML OOD split definitions (97 test cars each in full corpus) with our 50-car super_scarce test set — select any chip to inspect in 3D
+              </p>
             </div>
           </div>
 

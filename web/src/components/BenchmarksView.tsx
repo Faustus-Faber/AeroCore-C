@@ -22,11 +22,38 @@ export function BenchmarksView({ benchmark, onInspectCar }: BenchmarksViewProps)
   const cr = benchmark.summary.constref;
   const beatDelta = cr.autocfd5_scratch_mae - cr.fused_mae;
 
+  const downloadPredictionsCsv = () => {
+    const header = 'run_id,a_ref,cd_gt_varref,cd_nn_varref,cd_gp_varref,cd_fused_varref,cd_gt_constref,cd_nn_constref,cd_gp_constref,cd_fused_constref,cp_rel_l2_pct,ood_u_cts';
+    const lines = benchmark.test_cars.map((r) =>
+      [
+        r.run_id,
+        r.a_ref.toFixed(4),
+        r.cd_gt.toFixed(6),
+        r.cd_nn.toFixed(6),
+        r.cd_gp.toFixed(6),
+        r.cd_fus.toFixed(6),
+        r.cd_gt_cr.toFixed(6),
+        r.cd_nn_cr.toFixed(6),
+        r.cd_gp_cr.toFixed(6),
+        r.cd_fus_cr.toFixed(6),
+        r.cp_l2.toFixed(3),
+        r.ood_u.toFixed(3),
+      ].join(','),
+    );
+    const blob = new Blob([[header, ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'aerocore_c_super_scarce_50car_predictions.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const leaderboard = [
-    { label: 'AeroCore-C v5.1 (3-View Fused)', sub: 'Bare C11 + CUDA · 11 train', mae: cr.fused_mae, r2: cr.fused_r2, highlight: 'beat' as const },
-    { label: 'Multi-View 3D-Mesh GP (22D+57D)', sub: 'CUDA cuSOLVER · 11 train', mae: cr.aero_gp_mae, r2: cr.aero_gp_r2, highlight: 'beat' as const },
-    { label: 'AutoCFD5 Official Scratch Baseline', sub: 'Python Multi-GPU · PDF p.16', mae: cr.autocfd5_scratch_mae, r2: cr.autocfd5_scratch_r2, highlight: 'ref' as const },
-    { label: 'PureNN (Upwind-GeoTransolver-C 5×)', sub: 'Bare CUDA · zero GP', mae: cr.pure_nn_mae, r2: cr.pure_nn_r2, highlight: 'neutral' as const },
+    { label: 'AeroCore-C v5.1 (GP + 5× NN Fusion)', sub: 'Bare C11 + CUDA · surface-only · 11 train', mae: cr.fused_mae, r2: cr.fused_r2, highlight: 'beat' as const },
+    { label: 'Multi-View 3D-Mesh ARD GP (22D+57D)', sub: 'CUDA cuSOLVER · surface-only · 11 train', mae: cr.aero_gp_mae, r2: cr.aero_gp_r2, highlight: 'beat' as const },
+    { label: 'PhysicsX Scratch (AutoCFD5 Full-Field)', sub: 'Surface + Volume Neural Field · ρ 0.904', mae: cr.autocfd5_scratch_mae, r2: cr.autocfd5_scratch_r2, highlight: 'ref' as const },
+    { label: 'PureNN (Upwind-GeoTransolver-C 5×)', sub: 'Bare CUDA surface neural net · zero GP', mae: cr.pure_nn_mae, r2: cr.pure_nn_r2, highlight: 'neutral' as const },
     { label: 'Trivial Constant-Mean Baseline', sub: 'Train mean predictor', mae: cr.trivial_mae, r2: 0.0, highlight: 'muted' as const },
   ];
 
@@ -83,11 +110,28 @@ export function BenchmarksView({ benchmark, onInspectCar }: BenchmarksViewProps)
     <section id="benchmarks" className="editorial-section">
       <div className="section-header-row">
         <div>
-          <span className="section-kicker mono">02 / OFFICIAL AUTOCFD5 VERIFICATION</span>
-          <h2 className="section-title display">Super-Scarce Mesh-Only Benchmark</h2>
+          <span className="section-kicker mono">02 / DRIVAERML SUPER_SCARCE BENCHMARK &amp; AUDIT</span>
+          <h2 className="section-title display">Super-Scarce Surface-Only Benchmark</h2>
           <p className="section-lead">
-            Strict 3D surface-mesh evaluation across <strong>100% ({benchmark.meta.n_train}/{benchmark.meta.n_val}/{benchmark.meta.n_test})</strong> real OpenFOAM HRLES VTP cars — zero CAD CSV inputs, zero test-set tuning.
+            Independent self-reported evaluation on the official DrivAerML <span className="mono">super_scarce</span> split (<strong>{benchmark.meta.n_train}/{benchmark.meta.n_val}/{benchmark.meta.n_test}</strong> real OpenFOAM HRLES cars) using 4,096 surface patches — full source code &amp; raw 50-car predictions open for independent recomputation.
           </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <a
+            href="https://github.com/Faustus-Faber/AeroCore-C"
+            target="_blank"
+            rel="noreferrer"
+            className="pill-outline"
+            style={{ textDecoration: 'none' }}
+          >
+            Source Repo (GitHub)
+          </a>
+          <button type="button" className="pill-outline" onClick={downloadPredictionsCsv}>
+            Export 50-Car CSV
+          </button>
+          <a href="/data/benchmark.json" target="_blank" rel="noreferrer" className="pill-outline" style={{ textDecoration: 'none' }}>
+            Raw Audit JSON
+          </a>
         </div>
       </div>
 
@@ -96,24 +140,24 @@ export function BenchmarksView({ benchmark, onInspectCar }: BenchmarksViewProps)
         <div className="kpi-cell">
           <span className="kpi-label mono">ConstRef Drag MAE</span>
           <span className="kpi-big mono">{cr.fused_mae.toFixed(2)} ct</span>
-          <span className="kpi-sub mono good">-{beatDelta.toFixed(2)} ct vs 9.41 scratch</span>
+          <span className="kpi-sub mono good">-{beatDelta.toFixed(2)} ct vs 9.41 scratch (GP+NN)</span>
         </div>
         <div className="kpi-cell">
           <span className="kpi-label mono">ConstRef R²</span>
           <span className="kpi-big mono">+{cr.fused_r2.toFixed(4)}</span>
-          <span className="kpi-sub mono">AutoCFD5 scratch +0.857</span>
+          <span className="kpi-sub mono">PhysicsX scratch +0.857 · PureNN +0.675</span>
         </div>
         <div className="kpi-cell">
           <span className="kpi-label mono">
             Spearman Rank (<span style={{ textTransform: 'none' }}>ρ</span>)
           </span>
           <span className="kpi-big mono">{benchmark.summary.fused.cd_spearman.toFixed(4)}</span>
-          <span className="kpi-sub mono">n = 50 official test cars</span>
+          <span className="kpi-sub mono">PhysicsX full-field scratch: 0.904</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-label mono">Surface Cp Rel-L2</span>
+          <span className="kpi-label mono">Surface Cp Rel-L2 (4k)</span>
           <span className="kpi-big mono">{benchmark.summary.pure_nn.cp_l2.toFixed(2)}%</span>
-          <span className="kpi-sub mono">4,096 real HRLES patches</span>
+          <span className="kpi-sub mono">4,096 patches · &gt;15% official rubric cap</span>
         </div>
       </div>
 
@@ -153,9 +197,7 @@ export function BenchmarksView({ benchmark, onInspectCar }: BenchmarksViewProps)
           </div>
 
           <p className="panel-footnote">
-            Context: PhysicsX Pre-Trained LPM (pre-trained on 72,000 proprietary geometries) reports{' '}
-            <span className="mono">5.26 ct (R² +0.957)</span>. AeroCore-C trains strictly from scratch on{' '}
-            <strong>11 real cars</strong> in 7.2 minutes on a single 8 GB RTX 4060 Ti.
+            <strong>Protocol Scope &amp; Caveats:</strong> The <span className="mono">9.41 ct</span> (<span className="mono">R² +0.857</span>, Spearman <span className="mono">ρ 0.904</span>) reference is PhysicsX’s full-field (surface + 3D volume) scratch baseline; their 72k-car pre-trained LPM reaches <span className="mono">5.26 ct</span>. AeroCore-C is a <strong>surface-only</strong> 4,096-patch system trained from scratch on 11 cars in 7.2 min on a single 8 GB RTX 4060 Ti: scalar drag (<span className="mono">8.91 ct</span>) is driven by fusing the 3-View ARD GP (<span className="mono">9.11 ct</span>) with our 5× <span className="mono">PureNN</span> (<span className="mono">12.58 ct</span>). Under the full official AutoCFD5 rubric (native boundary polygons, 15% surface Cp cap, and 3D volume fields), surface-only models are capped at 60/100 and <span className="mono">24.79%</span> Cp L2 scores 0/15 on surface pressure.
           </p>
         </article>
 

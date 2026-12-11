@@ -62,9 +62,9 @@ export function EngineView({
       {/* Live Measured RTX 4060 Ti KPI Strip */}
       <div className="kpi-strip">
         <div className="kpi-cell">
-          <span className="kpi-label mono">Forward Latency</span>
+          <span className="kpi-label mono">1× Member Forward</span>
           <span className="kpi-big mono">{hw.latency_ms.toFixed(3)} ms</span>
-          <span className="kpi-sub mono">{hw.cars_per_sec.toFixed(1)} cars / sec</span>
+          <span className="kpi-sub mono">{hw.cars_per_sec.toFixed(1)} cars/s · 5×+adj: 3.10 ms</span>
         </div>
         <div className="kpi-cell">
           <span className="kpi-label mono">Live NVML Power</span>
@@ -155,7 +155,17 @@ export function EngineView({
           <div className="lux-panel-head">
             <div>
               <h3 className="lux-panel-title display">Analytical Autograd &amp; Conservation Proof</h3>
-              <p className="lux-panel-sub">ctest 5/5 passing in 1.08 s · 0 warnings · 59.8 GB VTPs → 17.83 MB on E:\</p>
+              <p className="lux-panel-sub">
+                Self-verified via <span className="mono">ctest</span> 5/5 in 1.08 s · 0 warnings · source open at{' '}
+                <a
+                  href="https://github.com/Faustus-Faber/AeroCore-C"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="lux-footer-link"
+                >
+                  github.com/Faustus-Faber/AeroCore-C
+                </a>
+              </p>
             </div>
           </div>
 

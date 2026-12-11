@@ -20,6 +20,7 @@ import {
   type AeroSdfVolume,
   type PivWakePlane,
 } from '../lib/windTunnelPhysics';
+import { compute2DFallbackStreams, renderWindTunnel2DFrame } from '../lib/windTunnel2dFallback';
 
 interface WindTunnelCanvasProps {
   mesh: CarMeshData | null;
@@ -548,7 +549,7 @@ export function WindTunnelCanvas({
   presetNonce,
 }: WindTunnelCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [webglError, setWebglError] = useState<string | null>(null);
+  const [fallback2DMode, setFallback2DMode] = useState<boolean>(false);
 
   const stateRef = useRef({
     chassisMode,
@@ -631,41 +632,129 @@ export function WindTunnelCanvas({
     }
   };
 
-  // 1. Initialize universal cross-device WebGL renderer, real wind-tunnel chamber, studio lights & load F1-26 GLB + SDF
+  // 1. Initialize universal WebGL 2 renderer OR seamless Zero-GPU HTML5 2D Canvas fallback!
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
 
+    const force2D = new URLSearchParams(window.location.search).get('render') === '2d';
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isMobile,
-        powerPreference: 'default',
-        failIfMajorPerformanceCaveat: false,
-      });
-    } catch (err) {
-      setWebglError(`WebGL could not initialize on this browser/device: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+    let renderer: THREE.WebGLRenderer | null = null;
+    if (!force2D && !fallback2DMode) {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: !isMobile,
+          powerPreference: 'default',
+          failIfMajorPerformanceCaveat: false,
+        });
+      } catch {
+        renderer = null;
+      }
     }
 
-    const lowTier = isMobile || isSoftwareOrLowTierGpu(renderer);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowTier ? 1.15 : 1.75));
-    renderer.setSize(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
-    host.appendChild(renderer.domElement);
+    // Automatic Zero-GPU HTML5 2D Canvas Fallback (works on 100% of browsers even with WebGL2 disabled / headless!)
+    if (!renderer) {
+      if (!fallback2DMode) setFallback2DMode(true);
+      const canvas2d = document.createElement('canvas');
+      canvas2d.style.width = '100%';
+      canvas2d.style.height = '100%';
+      canvas2d.style.display = 'block';
+      host.appendChild(canvas2d);
+
+      const ctx2d = canvas2d.getContext('2d');
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const syncSize = () => {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, host.clientWidth);
+        const h = Math.max(1, host.clientHeight);
+        canvas2d.width = Math.round(w * dpr);
+        canvas2d.height = Math.round(h * dpr);
+      };
+      syncSize();
+      const ro2d = new ResizeObserver(syncSize);
+      ro2d.observe(host);
+
+      let streams2d = compute2DFallbackStreams(null, stateRef.current.chassisMode, stateRef.current.aeroMode, stateRef.current.smokePreset);
+      let lastKey = '';
+
+      void loadF12026Sdf()
+        .then((sdf) => {
+          if (disposed) return;
+          f1SdfRef.current = sdf;
+          if (stateRef.current.chassisMode === 'f1_26') {
+            activeSdfRef.current = sdf;
+            lastKey = '';
+          }
+        })
+        .catch(() => {
+          // Potential-flow dome still renders cleanly even without SDF binary
+        });
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let raf2d = 0;
+      let simT = 0;
+      let fanA = 0;
+      let wheelA = 0;
+      let prevT = performance.now();
+
+      const loop2d = (now: number) => {
+        raf2d = requestAnimationFrame(loop2d);
+        const dt = Math.min(0.05, (now - prevT) / 1000);
+        prevT = now;
+
+        const s = stateRef.current;
+        const wf = reducedMotion ? 0 : s.windSpeedMs / 50.0;
+        simT += dt * wf;
+        if (!reducedMotion) {
+          fanA -= dt * (s.showStreamlines ? 5.8 * wf : 0.65);
+          wheelA += dt * (s.windSpeedMs / 0.36) * 0.28;
+        }
+
+        if (s.chassisMode === 'drivaer' && s.mesh && activeSdfRef.current !== buildDrivAerSdf(s.mesh)) {
+          activeSdfRef.current = buildDrivAerSdf(s.mesh);
+        } else if (s.chassisMode === 'f1_26' && f1SdfRef.current) {
+          activeSdfRef.current = f1SdfRef.current;
+        }
+
+        const key = `${s.chassisMode}|${s.aeroMode}|${s.smokePreset}|${activeSdfRef.current ? 'sdf' : 'none'}|${s.runId}`;
+        if (key !== lastKey) {
+          lastKey = key;
+          streams2d = compute2DFallbackStreams(activeSdfRef.current, s.chassisMode, s.aeroMode, s.smokePreset);
+        }
+
+        if (ctx2d) {
+          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+          renderWindTunnel2DFrame(ctx2d, host.clientWidth, host.clientHeight, s, streams2d, simT, fanA, wheelA);
+        }
+      };
+      raf2d = requestAnimationFrame(loop2d);
+
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(raf2d);
+        ro2d.disconnect();
+        if (canvas2d.parentNode === host) host.removeChild(canvas2d);
+      };
+    }
+
+    const activeRenderer = renderer;
+    const lowTier = isMobile || isSoftwareOrLowTierGpu(activeRenderer);
+    activeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowTier ? 1.15 : 1.75));
+    activeRenderer.setSize(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight));
+    activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    activeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    activeRenderer.toneMappingExposure = 1.14;
+    host.appendChild(activeRenderer.domElement);
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setWebglError('WebGL graphics context paused by device GPU. Tap Reload to restore the 3D Wind Tunnel.');
+      setFallback2DMode(true);
     };
-    const onContextRestored = () => setWebglError(null);
-    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
-    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+    const onContextRestored = () => setFallback2DMode(false);
+    activeRenderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    activeRenderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0e1110);
@@ -680,7 +769,7 @@ export function WindTunnelCanvas({
     cameraRef.current = camera;
 
     // Device-safe PMREM reflection map (gracefully skipped on phones, WebGL1 & software renderers without breaking render!)
-    const envTex = lowTier ? null : tryCreateStudioEnvironment(renderer);
+    const envTex = lowTier ? null : tryCreateStudioEnvironment(activeRenderer);
     if (envTex) scene.environment = envTex;
 
     // Crisp Cool-White Wind-Tunnel Overhead Studio Lighting (bright daylight-white laboratory illumination!)
@@ -698,7 +787,7 @@ export function WindTunnelCanvas({
     rearRim.position.set(6.8, 3.2, -4.6);
     scene.add(rearRim);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
+    const controls = new OrbitControls(camera, activeRenderer.domElement);
     controls.target.copy(p0.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
@@ -743,7 +832,6 @@ export function WindTunnelCanvas({
       })
       .catch((err) => {
         console.error('Failed to load 2026 F1 GLB/SDF:', err);
-        setWebglError(`Unable to load 3D F1-26 model: ${err instanceof Error ? err.message : String(err)}`);
       });
 
     const ro = new ResizeObserver(() => {
@@ -753,7 +841,7 @@ export function WindTunnelCanvas({
       camera.fov = computeResponsiveFov(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      activeRenderer.setSize(w, h);
     });
     ro.observe(host);
 
@@ -813,7 +901,7 @@ export function WindTunnelCanvas({
       controls.update();
       // Cutaway ceiling automatically when looking from above (Plan top-down preset) so car stays 100% unobstructed!
       ceilingGroup.visible = camera.position.y < 3.25;
-      renderer.render(scene, camera);
+      activeRenderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(animate);
 
@@ -822,20 +910,20 @@ export function WindTunnelCanvas({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener('start', cancelPresetGlide);
-      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      activeRenderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      activeRenderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
       f1RigRef.current?.dispose();
       daRigRef.current?.dispose();
       piv.dispose();
       envTex?.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === host) {
-        host.removeChild(renderer.domElement);
+      activeRenderer.dispose();
+      if (activeRenderer.domElement.parentNode === host) {
+        host.removeChild(activeRenderer.domElement);
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [fallback2DMode]);
 
   // 2. Switch cleanly between 173k-tri F1-26 GLB and REAL Class-A OpenFOAM DrivAerML CAD GLBs (zero polka dots!)
   useEffect(() => {
@@ -939,17 +1027,25 @@ export function WindTunnelCanvas({
           : 'Interactive 3D DrivAerML OpenFOAM HRLES Wind Tunnel'
       }
     >
-      {webglError && (
-        <div className="hero-loading-badge mono" role="alert">
-          <span>{webglError}</span>
-          <button
-            type="button"
-            className="pill-outline"
-            style={{ height: 26, padding: '0 10px', fontSize: 11 }}
-            onClick={() => window.location.reload()}
-          >
-            Reload
-          </button>
+      {fallback2DMode && (
+        <div
+          className="mono"
+          role="status"
+          style={{
+            position: 'absolute',
+            right: 20,
+            bottom: 88,
+            zIndex: 9,
+            padding: '5px 11px',
+            borderRadius: 999,
+            background: 'rgba(14, 17, 16, 0.78)',
+            border: '1px solid rgba(255,255,255,0.12)',
+            fontSize: 10.5,
+            color: 'rgba(244,245,242,0.72)',
+            pointerEvents: 'none',
+          }}
+        >
+          2D Aero Engine · Zero-GPU Fallback
         </div>
       )}
     </div>

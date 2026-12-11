@@ -216,9 +216,11 @@ export function HeroWindTunnel({
           </div>
 
           <div className="hero-stat">
-            <span className="hero-stat-label">{IS_CLOUD ? 'CUDA Ref Speed' : 'Live CUDA GPU'}</span>
-            <span className="hero-stat-val">{tel ? `${tel.single_pass_ms.toFixed(2)} ms` : '1.42 ms'}</span>
-            <span className="hero-stat-sub">{IS_CLOUD ? 'Universal WebGL · Any GPU' : tel ? `${tel.watts.toFixed(1)} W · RTX 4060 Ti` : '9.6 W · NVML'}</span>
+            <span className="hero-stat-label">{IS_CLOUD ? '5× Ens + Adjoint' : 'Live 5× + Adjoint'}</span>
+            <span className="hero-stat-val">{tel ? `${tel.single_pass_ms.toFixed(2)} ms` : '3.10 ms'}</span>
+            <span className="hero-stat-sub">
+              {IS_CLOUD ? '1.37 ms 1× fwd · Any GPU' : tel ? `${tel.watts.toFixed(1)} W · 1.37 ms 1× fwd` : '1.37 ms 1× fwd · NVML'}
+            </span>
           </div>
         </div>
       </div>
