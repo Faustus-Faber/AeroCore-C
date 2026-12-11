@@ -10,9 +10,9 @@ build/
 *.exp
 
 # Local ML checkpoints & raw CFD surface datasets (stored on E:\ or generated locally)
-checkpoints/
-data/
-outputs/*.vtp
+/checkpoints/
+/data/
+/outputs/*.vtp
 *.f1surf
 *.vtp
 
